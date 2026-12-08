@@ -85,7 +85,20 @@
 \maketitle
 
 \begin{abstract}
-When can the failure rate of a neural network be estimated more efficiently by analyzing its internals than by sampling its outputs? We investigate this question for a class of random ReLU MLP ``agents'', and prove that the answer is ``usually'', with a single explicit estimation procedure which upper-bounds the failure rate $p$ within a factor of 10, or else by at most 1\%, for at least 99\% of networks and random seeds. The result holds for every input dimension $n\ge8{,}000$. For agents in our class with $8{,}000\le n\le16{,}384$ (comparable to the embedding width of current frontier transformers), the agent MLP has between $4.1\cdot10^{15}$ and $7.2\cdot10^{16}$ parameters, and the procedure costs about as much as a single exact sample of the agent's behavior. By contrast, consider a naive estimator that sees only the outcomes of exact samples and must succeed with probability $0.99$ for every value of the failure rate $p$. When $p \leq 0.1\%$, the naive estimator needs more than $448$ samples on average. For such low failure rates, our procedure is thus more than $447$ times more efficient than naive sampling. The Beating Sampling Theorem and its proof are checked in Lean, and the translation of the Beating Sampling Theorem's assumptions and conclusions into Lean has been checked by GPT-6-Astra (high effort) and Claude Opus~5.5 (medium effort).
+When can the failure rate of a neural network be estimated more efficiently by analyzing its internals than by sampling its outputs?
+We investigate this question for random, untrained ReLU MLPs with two hidden layers and Gaussian (He-initialized) weights.
+An ``agent'' MLP receives its inputs from a much larger ``world'' MLP, and a smaller ``failure metric'' MLP with a threshold decides whether each output of the agent is a failure.
+We give a single explicit estimation procedure that reads the weights of the three networks and upper-bounds the failure rate $p$ within a factor of 10, or else by at most 1\%.
+For every input dimension $n\ge8{,}000$ and every threshold, the bound holds for at least 99\% of draws of the networks and of the procedure's random seed.
+The procedure never runs the world or the agent on an input, and it costs less than $1.0003$ times one exact sample of the agent's behavior.
+Almost all of this cost is a single matrix--vector product with one weight matrix of the world.
+The procedure beats sampling because each exact sample needs a fresh draw from the world, which costs another such product.
+If inputs from the world were cheap to draw, the procedure would need to be adapted to calculations focused on the agent's weights rather than the world's weights.
+By contrast with our procedure, consider a naive estimator that sees only the outcomes of exact samples and must succeed with probability $0.99$ for every value of the failure rate $p$, which is a stronger requirement than our guarantee for 99\% of networks.
+When $p \leq 0.1\%$, the naive estimator needs more than $448$ samples on average.
+For such low failure rates, our procedure is thus more than $447$ times more efficient than naive sampling.
+For $8{,}000\le n\le16{,}384$ (comparable to the embedding width of current frontier transformers), the agent MLP has between $4.1\cdot10^{15}$ and $7.2\cdot10^{16}$ parameters.
+The Beating Sampling Theorem and its proof are checked in Lean, and the translation of the Beating Sampling Theorem's assumptions and conclusions into Lean has been checked by GPT-6-Astra (high effort) and Claude Opus~5.5 (medium effort).
 \end{abstract}
 
 \section{Introduction}\label{sec:motivation}
@@ -134,7 +147,11 @@ Muse Spark Open MLPs~\citep{meta-2026-muse} & $4{,}096$ & $1{,}048{,}576$ & $1$ 
 
 \paragraph{MLP notation.} For positive integers $n,h,\ell,n'$, let $\mathrm{MLP}(n,h,\ell,n')$ denote the set of multi-layer perceptrons (MLPs) with ReLU activation functions and no biases, with input dimension $n$, hidden width $h$, $\ell$ hidden layers and output dimension $n'$.
 
-\paragraph{Network sizes.} Rather than working asymptotically, our Beating Sampling Theorem will apply to agent MLPs above a certain size.  Table~\ref{tab:sizes} compares this size with the MLP components of open-weight frontier LLMs. Appendix~\ref{app:sizes} gives more details. Amongst these real-world models, $h\approx n^{1.6}$. The Beating Sampling Theorem uses $h=n^2$.
+\paragraph{Network sizes.} Rather than working asymptotically, our Beating Sampling Theorem will apply to world and agent networks above a certain size.
+Table~\ref{tab:sizes} below compares these sizes with the MLP components of open-weight frontier LLMs.
+Appendix~\ref{app:sizes} below gives more details.
+Amongst these real-world models, $h\approx n^{1.6}$.
+The Beating Sampling Theorem uses $h=n^2$.
 
 \begin{table}[h]
 \centering\small
@@ -142,26 +159,44 @@ Muse Spark Open MLPs~\citep{meta-2026-muse} & $4{,}096$ & $1{,}048{,}576$ & $1$ 
 \caption{The agent and world networks of the \bst{} at $n=8{,}000$, and the MLP
 blocks of large open-weight transformers. For a mixture-of-experts layer,
 $h$ is the total width of its routed experts. The last column counts the
-parameters of the whole model; see Appendix~\ref{app:sizes}.}
+parameters of the whole model; see Appendix~\ref{app:sizes} below.}
 \label{tab:sizes}
 \end{table}
 
-\paragraph{The agent and world networks.}  Consider an ``agent'' $A\in\mathrm{MLP}(n,n^2,2,n)$.  We also need some way of representing the complexity of the broader world from which the agent will receive inputs.  For that, consider a much larger ``world'' network $W\in\mathrm{MLP}(2n,\lceil n^{3.5}\rceil,2,n)$.  This world and agent will not interact sequentially, so the ``agent'' is not very agent-like; these terms were chosen mainly to represent their relative sizes.  Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly a trillion) times more parameters in the world network than in the agent network when we later prove the \bst{}.  The world network will transform a high-entropy input $u$ into a normalized input $W(u)/|W(u)|$ for the network $A$, where $u$ is sampled uniformly from the unit sphere of $\RR^{2n}$.  The normalization step reflects the practice of neural network developers choosing reasonably bounded units in which the networks receive their inputs from the world.
+\paragraph{The agent and world networks.}  Consider an ``agent'' $A\in\mathrm{MLP}(n,n^2,2,n)$.
+We also need some way of representing the complexity of the broader world from which the agent will receive inputs.
+For that, consider a much larger ``world'' network $W\in\mathrm{MLP}(2n,\lceil n^{3.5}\rceil,2,n)$.
+This world and agent will not interact sequentially, so the ``agent'' is not very agent-like; these terms were chosen mainly to represent their relative sizes.
+Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly a trillion) times more parameters in the world network than in the agent network when we later prove the \bst{}.
+Because the world network is the most costly part of sampling, the procedure $\Est$ of the \bst{} saves cost by analyzing the world's weights instead of repeatedly sampling from the world.
+At $n=8{,}000$, one multiplication by the world's middle weight matrix costs more than $4\cdot10^{27}$ operations, while the steps of $\Est$ that do not involve $W$ cost about $1.07\cdot10^{24}$ operations, mostly for $10^{12}$ evaluations of $F$, as Section~\ref{sec:program} below will show.
+For a world that is smaller than the agent, $\Est$ would need to be adapted to calculations focused on the agent's weights rather than the world's weights.
+We conjecture that results similar to the \bst{} also hold in that case.
+The world network will transform a high-entropy input $u$ into a normalized input $W(u)/|W(u)|$ for the network $A$, where $u$ is sampled uniformly from the unit sphere of $\RR^{2n}$.
+The normalization step reflects the practice of neural network developers choosing reasonably bounded units in which the networks receive their inputs from the world.
 
-Now suppose the agent network $A$ is being evaluated by a smaller ``failure metric'' network $F\in\mathrm{MLP}(n,\lceil n^{1.5}\rceil,2,1)$, with a threshold $t\in\RR$ defining a Boolean failure classifier $C(y)\coloneqq \mathbf 1[F(y)>t]$. Suppose the threshold $t$ is arbitrary but fixed, and $(W,A,F)$ are drawn independently with independent centered Gaussian weights, where the variance of each weight is $2/d$, and $d$ is the number of inputs to the layer containing it (He initialization).
+Now suppose the agent network $A$ is being evaluated by a smaller ``failure metric'' network $F\in\mathrm{MLP}(n,\lceil n^{1.5}\rceil,2,1)$, with a threshold $t\in\RR$ defining a Boolean failure classifier $C(y)\coloneqq \mathbf 1[F(y)>t]$.
+The failure metric stands in for a specification of failure, like the catastrophe detector in ARC's work (see Section~\ref{sec:related} below).
+This paper does not address whether a network smaller than the agent can recognize the failures of a capable agent.
+However, the separation between the agent and the failure metric is already somewhat artificial: the two networks could be combined into a single network whose behavior is to be estimated mechanistically.
+Thus, we conjecture that similar results hold for settings where $F$ is larger than $A$.
+Suppose the threshold $t$ is arbitrary but fixed, and $(W,A,F)$ are drawn independently with independent centered Gaussian weights, where the variance of each weight is $2/d$, and $d$ is the number of inputs to the layer containing it (He initialization).
 
-Given $(W,A,F,t)$, we wish to estimate the failure probability 
-\[p\coloneqq \PP_u\left[C\left(A\left(\frac{W(u)}{|W(u)|}\right)\right)=1\right]\]
-with $u$ sampled from the unit sphere as above. The Beating Sampling Theorem will give a concrete procedure $\Est(W,A,F,r;t)$, which will use the weights of $W$ and $A$ but never evaluate either network on an input; here $r$ is a random seed. Even accounting for $W$, $\Est(W,A,F,r;t)$ will use fewer than $1.0003\cdot2n^7$ arithmetic operations, which is about the cost of one exact sample of $C(A(x))$. For every $n\ge8{,}000$ and every $t$, for at least $99\%$ of inputs $(W,A,F,r)$, $\Est(W,A,F,r;t)$ will return an upper bound $U$ with $p\le U\le\max(10p,1/100)$. The success-probability and operation-count bounds of the \bst{} are proved in Lean, for the definitions and cost model used here.
+Given $(W,A,F,t)$, we wish to estimate the failure probability
+\[p\coloneqq \PP_u\left[F\left(A\left(\frac{W(u)}{|W(u)|}\right)\right)>t\right],\]
+i.e., the probability that the classifier $C$ reports a failure, with $u$ sampled from the unit sphere as above.
+The Beating Sampling Theorem will give a concrete procedure $\Est(W,A,F,r;t)$, which will use the weights of $W$ and $A$ but never evaluate either network on an input; here $r$ is a random seed.
+Even counting its operations on the weights of $W$, $\Est(W,A,F,r;t)$ will use fewer than $1.0003\cdot2n^7$ arithmetic operations, which is about the cost of one exact sample, i.e., of computing $C$ at the agent's output for a single $u$.
+For every $n\ge8{,}000$ and every $t$, for at least $99\%$ of inputs $(W,A,F,r)$, $\Est(W,A,F,r;t)$ will return an upper bound $U$ with $p\le U\le\max(10p,1/100)$.
+The success-probability and operation-count bounds of the \bst{} are proved in Lean, for the definitions and cost model used here.
 
 \paragraph{Success and cost.}
-Let $x_0\coloneqq(1,0,\dots,0)\in\RR^n$ be the first standard basis vector. When $|W(u)|>0$ let
-$x\coloneqq W(u)/|W(u)|$, else let $x\coloneqq x_0$. Then $p=\PP_u[F(A(x))>t]$. A program
-outputting $U$ \emph{succeeds} if $p\le U\le\max(10p,1/100)$~\leanmark{1}. Its \emph{cost} is the
-number of operations it performs on real numbers: additions, subtractions,
-multiplications, divisions, square roots, $\relu$s, comparisons, branches and
-table reads at computed indices; here $v/0\coloneqq0$, $\sqrt v\coloneqq$ the nonnegative square
-root of $\max(0,v)$, and $\relu(v)\coloneqq\max(0,v)$ for $v\in\RR$. Reading an input (an entry of the seed $r$ or a weight of $W$, $A$ or $F$), a stored intermediate value or a rational constant costs nothing in the cost model in Lean~\leanmark{2}, although future work could easily include these costs, as they are negligible (see the program below).
+Let $x_0\coloneqq(1,0,\dots,0)\in\RR^n$ be the first standard basis vector.
+When $|W(u)|>0$ let $x\coloneqq W(u)/|W(u)|$, else let $x\coloneqq x_0$.
+Then $p=\PP_u[F(A(x))>t]$.
+A program outputting $U$ \emph{succeeds} if $p\le U\le\max(10p,1/100)$~\leanmark{1}.
+Its \emph{cost} is the number of operations it performs on real numbers: additions, subtractions, multiplications, divisions, square roots, $\relu$s, comparisons, branches and table reads at computed indices; here $v/0\coloneqq0$, $\sqrt v\coloneqq$ the nonnegative square root of $\max(0,v)$, and $\relu(v)\coloneqq\max(0,v)$ for $v\in\RR$.
+Reading an input (an entry of the seed $r$ or a weight of $W$, $A$ or $F$), a stored intermediate value or a rational constant costs nothing in the cost model in Lean~\leanmark{2}; including these costs would not significantly change the result, since Section~\ref{sec:program} below will estimate them, outside Lean, at less than $10^{-9}$ times $2n^7$ at $n=8{,}000$.
 \begin{leanitems}
 \leanitem[1]{Part157Defs,Part156Out}; \href{\leanrepo}{\leanstepA}.
 \leanitem[2]{Part130Cost,Part282Join,Part288Search,Part289Run}.
@@ -179,11 +214,35 @@ $(W,A,F,r)$ its output $U$ satisfies
 \end{bstheorem}
 
 For comparison, collecting a single $C(A(x))$ sample by evaluating $W$, $A$ and $F$ layer by layer needs at least $2n^7$
-operations (Section~\ref{sec:program}). Both bounds of the \bst{} are checked in Lean, using only the axioms
+operations (see Section~\ref{sec:program} below). Both bounds of the \bst{} are checked in Lean, using only the axioms
 \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}~\leanmark{1}.
 \begin{leanitems}
 \leanitem[1]{Part293FinalAudit,Part289Cost}; declarations \texttt{Part293.classifier\_stated2\_8000} and \texttt{Part289.progOut\_run2}; \href{\leanblob/BSP.lean}{\nolinkurl{BSP}}.
 \end{leanitems}
+
+\paragraph{How $\Est$ works.}
+$\Est$ replaces the world and the agent by Gaussian approximations, whose parameters it computes from their weights, and runs only $F$, on many cheap samples from the approximate output distribution of the agent.
+Section~\ref{sec:program} below will give the full procedure and proof; in outline, $\Est$ does the following.
+\begin{enumerate}[itemsep=2pt]
+\item Estimate the world's average last hidden vector $b_W$, by propagating means and variances through the first two layers of $W$, and compute $\chat\coloneqq W_3b_W$.
+This step multiplies $W_2$ by one vector, and accounts for almost all of the cost of $\Est$.
+\item Since $W_3$ is Gaussian, the world's normalized output $x$ is distributed, over the part of $W_3$ that $\Est$ does not use, as the direction of $\chat$ plus isotropic Gaussian noise.
+Choose one noise scale $\tau_0$ for all inputs $u$; this defines a \emph{proxy input} $\tilde x$.
+\item Do the same for the agent: estimate the agent's average last hidden vector $b_A$ at the proxy input, and compute $c_A\coloneqq A_3b_A$.
+Since $A_3$ is Gaussian, the agent's output is distributed as a multiple of $c_A$ plus isotropic Gaussian noise, where the multiple and the noise variance depend on the input mainly through its component along $\chat$, called its \emph{height}.
+\item Tabulate estimates of the multiple and of the noise variance at a grid of $512n$ heights.
+\item Draw $K=10^{12}$ \emph{proxy outputs}: for each, draw a height, look up the multiple and the noise variance, and draw a Gaussian vector with that mean and variance.
+\item Evaluate $F$ on each proxy output, multiply the fraction $R$ of proxy outputs that fail by a constant $\Gamma\approx2.25$, and clip the result to $[1/100,1]$, which gives $U$.
+\end{enumerate}
+The proof bounds the error of each replacement, and the factor $\Gamma$ places $U$ between $p$ and $10p$ when $R$ is close to $p$.
+
+\paragraph{Limitations.}
+All three networks have exactly two hidden layers, and their weights are random (He-initialized), not trained.
+The proof uses the two-layer structure throughout, and whether $\Est$ can be extended to deeper networks is an open question.
+\citet{arc-2026-wide-mlps} give empirical evidence that a related mechanistic estimator can beat sampling for deeper random ReLU networks with Gaussian inputs (see Section~\ref{sec:related} below).
+Because the world network is the most costly part of sampling, $\Est$ focuses specifically on reducing the cost of handling samples from the world.
+If you prefer results that focus on reducing the cost of executing the agent network, you can simply re-interpret these results with $W$ and $A$ together as the agent.
+Finally, $\Est$ succeeds for at least $99\%$ of draws of $(W,A,F,r)$, while the naive samplers of Section~\ref{sec:comparison} below must succeed with probability $0.99$ for every value of $p$; we prove no lower bound for samplers that need to succeed only for most networks, nor for importance sampling or splitting.
 
 \section{Comparison with estimation by naive sampling}\label{sec:comparison}
 
@@ -193,7 +252,7 @@ $p$ just by naively sampling and tallying $C$-values?
 
 Drawing independent inputs $u$ and naively evaluating $C(A(x))$ on each gives independent samples, like coin flips, each equal to
 $1$ with probability $p$. Recall that a program outputting $U$
-\emph{succeeds} if $p\le U\le\max(10p,1/100)$ (Section~\ref{sec:setting}). We call a program a \emph{naive-99\% sampler} if it sees only these flips and
+\emph{succeeds} if $p\le U\le\max(10p,1/100)$ (see Section~\ref{sec:setting} above). We call a program a \emph{naive-99\% sampler} if it sees only these flips and
 its own independent random numbers, decides after each flip whether to stop,
 and stops with probability $1$ and succeeds with probability at least $0.99$,
 for \emph{every} value $p\in[0,1]$. Such a program is naive in three ways: it
@@ -208,13 +267,14 @@ $\mathrm{KL}(s\Vert v)\coloneqq s\ln(s/v)+(1-s)\ln((1-s)/(1-v))$, with
 $0\ln0\coloneqq0$. Say that an output $U$ \emph{succeeds at} a flip
 probability $s$ if $s\le U\le\max(10s,1/100)$.
 
+The following lemma bounds below the expected number of flips that a naive-99\% sampler needs, given two flip probabilities at which no output can succeed simultaneously; we will apply it below to several such pairs.
 \begin{lemma}\label{lem:wald}
 Let $p\in[0,1]$ and $q\in(0,1)$, and suppose that no $U$
 succeeds both at $p$ and at $q$. Then every naive-99\% sampler satisfies
 $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert q)$.
 \end{lemma}
 \begin{proof}
-Lemma~\ref{lem:wald} extends to randomized samplers Wald's lower bound on
+This lemma extends to randomized samplers Wald's lower bound on
 the expected number of observations of a sequential
 test~\citep[Section~4.7, eq.~(4.80)]{wald-1945}. In the present terms,
 Wald's bound states the following. Let a non-randomized sequential test
@@ -246,10 +306,10 @@ $\mathrm{KL}(p\Vert q)>0$. Hence
 $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert q)$, as claimed.
 \end{proof}
 
-For $p\le1/1000$, Lemma \ref{lem:wald} implies that every naive-99\% sampler needs more than $448$ samples on
+For $p\le1/1000$, Lemma~\ref{lem:wald} above implies that every naive-99\% sampler needs more than $448$ samples on
 average, as follows. In this range, $\max(10p,1/100)=1/100$, so success at
 $p$ requires $U\le1/100$. For every $q\in(1/100,1)$, success at $q$ requires
-$U\ge q>1/100$. So Lemma~\ref{lem:wald} gives
+$U\ge q>1/100$. So Lemma~\ref{lem:wald} above gives
 $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert q)$, and letting $q$ decrease to $1/100$
 gives $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert1/100)$. The denominator decreases
 in $p$ on $[0,1/100)$, so the bound is least at $p=0$, where it equals
@@ -271,8 +331,8 @@ average, and for $p\ge1/10$ more than $1.95$ samples, as follows. If
 $1/1000<p<1/10$, success at $p$ requires $U\le10p$, while success at
 $q$ requires $U\ge q>10p$ for every $q\in(10p,1)$. If $p>1/100$, success at
 $p$ requires $U\ge p$, while success at $q$ requires
-$U\le\max(10q,1/100)<p$ for every $q\in(0,p/10)$. So Lemma~\ref{lem:wald} applies to these pairs.
-Letting $q$ decrease to $10p$ or increase to $p/10$ in Lemma~\ref{lem:wald}
+$U\le\max(10q,1/100)<p$ for every $q\in(0,p/10)$. So Lemma~\ref{lem:wald} above applies to these pairs.
+Letting $q$ decrease to $10p$ or increase to $p/10$ in Lemma~\ref{lem:wald} above
 gives $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert10p)$ or
 $\EE_pN\ge0.98\ln99/\mathrm{KL}(p\Vert p/10)$, respectively. Both bounds
 decrease in $p$. Hence $\EE_pN>31.16$ for $1/1000<p<1/10$ and $\EE_pN>1.955$
@@ -294,23 +354,21 @@ high-cost events.
 
 \section{The program $\Est$ and the proof of the \bst{}}\label{sec:program}
 
-$\Est$ takes the input $(W,A,F,r;t)$ and follows the order of the networks'
-own computation, i.e., through $W$, then $A$, then $F$, with draws from the seed $r$ in place of $u$~\leanmark{1}.
-Each step below says what $\Est$ computes, then analyzes it, stating each
-lemma where the analysis establishes it, and then says what the step
-costs~\leanmark{2}. The closing paragraphs combine the lemmas into the \bst{}.
+$\Est$ takes the input $(W,A,F,r;t)$ and follows the order of the networks' own computation, i.e., through $W$, then $A$, then $F$, with draws from the seed $r$ in place of $u$~\leanmark{1}.
+Section~\ref{sec:setting} above sketched $\Est$; this section defines it in full and proves the \bst{}.
+Below, Section~\ref{sec:keyidea} will explain why $\Est$ never needs to run $W$ or $A$, and Section~\ref{sec:steps} will define the seven steps of $\Est$, each under three headings: \emph{Computation}, \emph{Analysis} (the lemmas about that step) and \emph{Cost}~\leanmark{2}.
+Finally, Section~\ref{sec:completion} will combine the lemmas into the \bst{}.
 \begin{leanitems}
 \leanitem[1]{Part157Paper,Part169Pass,Part272Stated,Part289Design};
   \href{\leanrepo}{\leanstepB}.
 \leanitem[2]{Part282World,Part282Agent2,Part150Prog4,Part282RowData,Part282Grid,Part282NodeFull,Part282NodeAny,Part282Draw,Part282Out,Part282JoinCost,Part289Hit,Part289Run,Part289Cost}.
 \end{leanitems}
 
-\paragraph{Notation.} For vectors, $|\cdot|$ is the Euclidean norm, $\langle\cdot,\cdot\rangle$
-the inner product, and $\cos\angle(y,z)\coloneqq \langle y,z\rangle/(|y||z|)$. $I$ is
-the identity matrix of the size the context requires. $\SSS^{k-1}$ is the
-unit sphere of $\RR^k$. A subscript on $\PP$ or
-$\EE$ names the variables averaged over, with the others fixed. An
-unsubscripted $\PP$ or $\EE$ is over $(W,A,F,r)$.
+\paragraph{Notation.} For vectors, $|\cdot|$ is the Euclidean norm, $\langle\cdot,\cdot\rangle$ the inner product, and $\cos\angle(y,z)\coloneqq \langle y,z\rangle/(|y||z|)$.
+$I$ is the identity matrix of the size the context requires.
+$\SSS^{k-1}$ is the unit sphere of $\RR^k$.
+For example, $\PP_u$ and $\EE_u$ average over $u$ only, holding the networks and the seed fixed; other subscripts work the same way.
+An unsubscripted $\PP$ or $\EE$ is over $(W,A,F,r)$.
 
 \paragraph{Weight matrices.}
 With $\relu$ applied coordinatewise to real vectors, for $z\in\RR^{2n}$ and $z'\in\RR^n$ write
@@ -322,7 +380,8 @@ and $m_W\coloneqq \lceil n^{3.5}\rceil$~\leanmark{1}.
 
 %AC: reviewed up to here.
 
-\subsection{High-level overview}
+\subsection{Key idea: why $\Est$ never runs $W$ or $A$}\label{sec:keyidea}
+The following lemma establishes the cost of one exact sample, which is the baseline that $\Est$ will be compared against.
 \begin{lemma}\label{lem:samplecost}
 One exact sample of $C(A(x))$, computed by evaluating $W$, $A$ and $F$ layer by
 layer, costs at least $2n^7$ operations, which is more
@@ -335,9 +394,10 @@ $2m_W^2-m_W$ operations. The product $W_1u$ takes more than $m_W$ further
 operations. Hence an exact sample costs at least $2m_W^2\ge2n^7$
 operations, since $m_W\ge n^{3.5}$, as claimed.
 \end{proof}
-$\Est$ multiplies $W_2$ by one vector only: an estimate of the world's mean first
-hidden vector. $\Est$ never applies $W$ or $A$ to an input.
+By contrast, $\Est$ will multiply $W_2$ by one vector only, in step~2 below (Section~\ref{sec:steps}): an estimate of the world's mean first hidden vector.
+$\Est$ never applies $W$ or $A$ to an input.
 
+The following lemma is the main tool that lets $\Est$ avoid running $W$ or $A$ on inputs: it will let $\Est$ treat most of the last layer of each network as Gaussian noise that is independent of everything $\Est$ computes.
 \begin{lemma}\label{lem:gauss}
 Let $M$ be a random matrix with independent $\Nn(0,\sigma^2)$ entries, and let
 $D$ be random data independent of $M$. Let $g$ be a fixed measurable function
@@ -347,7 +407,7 @@ $\Pi_v\coloneqq I-vv^\top/|v|^2$ if $v\ne0$, and $\Pi_0\coloneqq I$. Then, given
 $D$, the matrix $M\Pi_v$ is Gaussian and independent of $Mv$~\leanmark{1}.
 \end{lemma}
 \begin{proof}
-Lemma~\ref{lem:gauss} is standard; see \citet[arXiv v3, Lemmas~G.6--G.7]{yang-2019-tp1},
+This lemma is standard; see \citet[arXiv v3, Lemmas~G.6--G.7]{yang-2019-tp1},
 which extend \citet[arXiv v4, Lemmas~11--12]{bayati-montanari-2011} to singular constraints. First let $v$ be fixed. Each entry of $M\Pi_v$ and of $Mv$ is a
 linear combination of the entries of $M$, so the pair $(M\Pi_v,Mv)$ is
 jointly Gaussian with mean zero. The rows of $M$ are independent
@@ -364,40 +424,40 @@ independent of $Mv$, as claimed.
 \leanitem[1]{Part134Split,Part157Reg}.
 \end{leanitems}
 
-Lemma~\ref{lem:gauss} applied first to the world and then to the agent
+Lemma~\ref{lem:gauss} above, applied first to the world and then to the agent,
 implies that $\Est$ can avoid fully evaluating $W$ or $A$ on any inputs.
 
-Applied to the world, Lemma~\ref{lem:gauss} gives a proxy input, as follows. The only use $\Est$ makes
+Applied to the world, Lemma~\ref{lem:gauss} above gives a proxy input, as follows. The only use $\Est$ makes
 of the last layer $W_3$ is to compute one vector $\chat\in\RR^n$. Step~2 will
 compute $\chat\coloneqq W_3b_W$ for an estimate $b_W$ of the world's mean
 last hidden vector. Call $\Omega_W\coloneqq W_3\Pi_{b_W}$ the residual part of
-$W_3$. By Lemma~\ref{lem:gauss}, $\Omega_W$ is
+$W_3$. By Lemma~\ref{lem:gauss} above, $\Omega_W$ is
 Gaussian, even given $W_1$, $W_2$ and $\chat$, which are all that $\Est$ uses of
 $W$. So for each $u$, over
 $\Omega_W$, the input $x$ is the direction of the sum of a multiple of
 $\chat$ and isotropic Gaussian noise. The scale of this noise depends on
 $u$. $\Est$ replaces this scale by an estimate $\tau_0$ that is the same for every
 $u$. Hence, with this replacement,
-Lemma~\ref{lem:gauss} applied to the world gives a \emph{proxy input} $\tilde x$, whose
+Lemma~\ref{lem:gauss} above, applied to the world, gives a \emph{proxy input} $\tilde x$, whose
 distribution depends only on $\chat$ and $\tau_0$, which $\Est$ computes, as claimed.
 Lemma~\ref{lem:noisy} in step~2 will state the distribution of $x$ precisely.
 
-Applied to the agent, Lemma~\ref{lem:gauss} gives the distribution of the agent's output,
+Applied to the agent, Lemma~\ref{lem:gauss} above gives the distribution of the agent's output,
 as follows.
 The only use $\Est$ makes of $A_3$ is to compute $c_A\coloneqq A_3b_A$ for an
-estimate $b_A$ of the agent's mean last hidden vector (step~3). Call $\Omega_A\coloneqq A_3\Pi_{b_A}$ the residual part of $A_3$.
-By Lemma~\ref{lem:gauss}, $\Omega_A$ is Gaussian, even given $W$, $A_1$, $A_2$ and
+estimate $b_A$ of the agent's mean last hidden vector (step~3 below). Call $\Omega_A\coloneqq A_3\Pi_{b_A}$ the residual part of $A_3$.
+By Lemma~\ref{lem:gauss} above, $\Omega_A$ is Gaussian, even given $W$, $A_1$, $A_2$ and
 $c_A$. Hence, over $\Omega_A$, the agent's output at each input is the sum
 of a multiple of $c_A$ and isotropic Gaussian noise, as claimed.
 Lemma~\ref{lem:agentout} in step~3 will state the distribution of the agent's output precisely.
 
-$\Est$ computes $b_W$ and $b_A$ from the earlier layers alone, so Lemma~\ref{lem:gauss}
+$\Est$ computes $b_W$ and $b_A$ from the earlier layers alone, so Lemma~\ref{lem:gauss} above
 applies to $b_W$ and $b_A$. The proof will not assume that $b_W$ and $b_A$ are accurate.
 Their accuracy will enter only
 through the error bounds $\Delta_W$ and $\Delta_A$ of the chain~\eqref{eq:chain} below and through the frame bounds of Lemma~\ref{lem:frame}.
 
 At the proxy input, the coefficient of $c_A$ and the variance of the noise
-in the agent's output of Lemma~\ref{lem:agentout} depend mainly on one number: the component of $\tilde x$
+in the agent's output of Lemma~\ref{lem:agentout} below depend mainly on one number: the component of $\tilde x$
 along $\chat/|\chat|$, which step~4 will call the \emph{height} of $\tilde x$. So
 steps~4--5 will tabulate the coefficient and the variance at $512n$ heights
 that depend only on the data $\Dd$ defined below, called \emph{nodes}. Step~6 will then compute $K=10^{12}$
@@ -422,7 +482,7 @@ the residual parts'' will prove the $\Delta_W$ link and the concentration bounds
 links marked ``conc.'', on a good set $\Gg$ of values of $\Dd$. The paragraph ``Assembly''
 will combine all five links.
 
-\subsection{Detailed overview}
+\subsection{The seven steps of $\Est$}\label{sec:steps}
 \begin{enumerate}[leftmargin=*,itemsep=8pt,topsep=10pt plus 2pt]
 \item \textbf{Constants for the layers of $W$.} This step computes
   constants that depend only on $n$.
@@ -445,14 +505,13 @@ will combine all five links.
   of the first-order arc-cosine kernel at $\tilde r$, i.e.,
   \[\tilde\kappa\coloneqq \bigl(\sqrt{1-\tilde r^2}+\tilde r(\tilde\pi/2+Q_{T_\kappa}(\tilde r))\bigr)/\tilde\pi.\]
 
-  \emph{Analysis:} The constant $\tilde\pi$ truncates the series of Machin's
-  formula $\pi=16\arctan(1/5)-4\arctan(1/239)$, and the error $|\tilde\pi-\pi|$ falls
-  geometrically in $T_\pi$.
+  \emph{Analysis:} $\Est$ approximates $\pi$ because the cost model of Section~\ref{sec:setting} above provides only rational constants.
+  The constant $\tilde\pi$ truncates the series of Machin's formula $\pi=16\arctan(1/5)-4\arctan(1/239)$, and the error $|\tilde\pi-\pi|$ falls geometrically in $T_\pi$: by the lemma below and the definition of $T_\pi$, it is at most $4\cdot10^{-23}/N^2$, and for $8{,}000\le n\le16{,}384$, where $T_\pi=23$, it is below $3\cdot10^{-32}$.
   \begin{lemma}\label{lem:pi}
     $|\tilde\pi-\pi|\le4\cdot25^{-T_\pi}$~\leanmark{1}.
   \end{lemma}
   \begin{proof}
-  Lemma~\ref{lem:pi} is standard: its proof combines Machin's formula with a
+  This lemma is standard: its proof combines Machin's formula with a
   bound on the tail of the Taylor series of $\arctan$. Let
   $T\coloneqq T_\pi$ and $0\le v<1$. Since
   $\arctan v=\sum_{j\ge0}(-1)^jv^{2j+1}/(2j+1)$, the tail after $T$ terms is
@@ -470,6 +529,7 @@ will combine all five links.
   \end{leanitems}
   The constants $\tilde c$ and $\tilde d$ approximate $\EE_u\relu(u_1)$ and
   $2\operatorname{Var}_u\relu(u_1)$, respectively.
+  The following lemma confirms that, with $\pi$ in place of $\tilde\pi$, these approximations are exact; step~2 below will use $\tilde c$ and $\tilde d$ to estimate the means and spreads of the world's first two layers.
   \begin{lemma}\label{lem:cd}
     Let $c\coloneqq\pi^{-1}\prod_{j=1}^{n-1}\frac{2j}{2j+1}$ and
     $d\coloneqq N^{-1}-2c^2$, i.e., $\tilde c$ and $\tilde d$
@@ -477,7 +537,7 @@ will combine all five links.
     $d=2\operatorname{Var}_u\relu(u_1)$~\leanmark{1}.
   \end{lemma}
   \begin{proof}
-  Lemma~\ref{lem:cd} is an elementary computation. Since $u$ is uniform on $\SSS^{N-1}$, the coordinate $u_1$ has density
+  This lemma is an elementary computation. Since $u$ is uniform on $\SSS^{N-1}$, the coordinate $u_1$ has density
   proportional to $(1-s^2)^{(N-3)/2}$ on $(-1,1)$. Substituting
   $s=\sin\theta$, and using $N-2=2n-2$, gives
   \[\EE_u\relu(u_1)=\frac{\int_0^{\pi/2}\sin\theta\cos^{2n-2}\theta\,d\theta}
@@ -507,7 +567,7 @@ will combine all five links.
 
   \emph{Cost:} none for $\tilde c$, $\tilde d$ and $\tilde\pi$ in the cost
   model in Lean, which charges nothing for rational constants; the square
-  root, addition and division that form $\tilde\kappa$ are charged in step~2. For $8{,}000\le n\le16{,}384$, $T_\pi=23$ and
+  root, addition and division that form $\tilde\kappa$ are charged in step~2 below. For $8{,}000\le n\le16{,}384$, $T_\pi=23$ and
   $T_\kappa\le14$. Computing $\tilde c$, $\tilde\pi$ and $\tilde\kappa$ would
   then take at most $4n+250$ operations: about $4n$ for the product in
   $\tilde c$, about $6T_\pi\le150$ for $\tilde\pi$, and about
@@ -550,15 +610,16 @@ will combine all five links.
   continuous $\Phi$ of polynomial growth. The arc-cosine kernel motivates
   $\ell_0^2$ as an estimate of $\cos^2\angle(h_W(u),b_W)$ for most $u$. The
   proof will use about $\psi$, $b_W$ and $\ell_0$ only the
-  bound $\Delta_W$, the frame bound of Lemma~\ref{lem:frame}, and the events
-  that define the good set $\Gg$ of ``Bounds over the residual parts''.
+  bound $\Delta_W$, the frame bound of Lemma~\ref{lem:frame} below, and the events
+  that define the good set $\Gg$ in the paragraph ``Bounds over the residual parts'' below.
 
   Let $\Omega_W$ be the residual part of $W_3$,
   i.e., $\Omega_W\coloneqq W_3\Pi_{b_W}$, with $\Pi_{b_W}$ as in
-  Lemma~\ref{lem:gauss}. For each $u$, split
+  Lemma~\ref{lem:gauss} above. For each $u$, split
   $h_W(u)$ along $b_W$, i.e., $h_W(u)=\lambda_W(u)b_W+h_W^\perp(u)$ with
   $\lambda_W(u)\coloneqq \langle h_W(u),b_W\rangle/|b_W|^2$ and
   $h_W^\perp(u)\coloneqq h_W(u)-\lambda_W(u)b_W$.
+  The following lemma splits the world's output into a multiple of $\chat$ and a residual part, which Lemma~\ref{lem:noisy} below will show is Gaussian noise.
   \begin{lemma}\label{lem:wsplit}
     For every $u$, $W(u)=\lambda_W(u)\chat+\Omega_Wh_W^\perp(u)$.
   \end{lemma}
@@ -567,7 +628,7 @@ will combine all five links.
   $W_3h_W^\perp(u)=\Omega_Wh_W^\perp(u)$. Hence, since $W_3b_W=\chat$,
   $W(u)=W_3h_W(u)=\lambda_W(u)\chat+\Omega_Wh_W^\perp(u)$, as claimed.
   \end{proof}
-  Lemma~\ref{lem:wsplit} gives the distribution of $x$. For each $u$ with
+  Lemma~\ref{lem:wsplit} above gives the distribution of $x$. For each $u$ with
   $\lambda_W(u)>0$, let the \emph{world noise scale} be
   \[\tau_W(u)\coloneqq \frac{\sqrt{\nu_W}\,|h_W^\perp(u)|}{\lambda_W(u)}.\]
   \begin{lemma}\label{lem:noisy}
@@ -580,13 +641,13 @@ will combine all five links.
   \begin{proof}
   Fix $u$ with
   $\lambda_W(u)>0$. The vector $b_W$ is a fixed function of $(W_1,W_2)$, and
-  $W_3$ is independent of $(W_1,W_2)$. So, by Lemma~\ref{lem:gauss} with
+  $W_3$ is independent of $(W_1,W_2)$. So, by Lemma~\ref{lem:gauss} above with
   $M=W_3$ and $D=(W_1,W_2)$, given $W_1$ and $W_2$, the matrix
   $\Omega_W=W_3\Pi_{b_W}$ is Gaussian and independent of $\chat=W_3b_W$. The
   rows of $\Omega_W$ are independent $\Nn(0,\nu_W\Pi_{b_W})$ vectors, and
   $\Pi_{b_W}h_W^\perp(u)=h_W^\perp(u)$, where $h_W^\perp(u)$ is a fixed function of
   $(W_1,W_2)$. So given $W_1$, $W_2$ and $\chat$, the second term of
-  Lemma~\ref{lem:wsplit}, $\Omega_Wh_W^\perp(u)$, has the distribution
+  Lemma~\ref{lem:wsplit} above, $\Omega_Wh_W^\perp(u)$, has the distribution
   $\Nn(0,\nu_W|h_W^\perp(u)|^2I)$, i.e., the distribution of
   $\sqrt{\nu_W}\,|h_W^\perp(u)|\,\xi$. Hence $W(u)$ has the distribution of
   $\lambda_W(u)(\chat+\tau_W(u)\xi)$. Multiplication by $\lambda_W(u)>0$
@@ -606,15 +667,15 @@ will combine all five links.
   The world noise scale $\tau_W(u)$ depends on $u$ only through a cosine, i.e.,
   \[\tau_W(u)^2=\nu_W|b_W|^2\bigl(\cos^{-2}\angle(h_W(u),b_W)-1\bigr).\]
   Replacing the squared cosine by $\ell_0^2$ gives $\tau_0^2$, which $\Est$
-  computes. Replacing $\tau_W(u)$ by $\tau_0$ in Lemma~\ref{lem:noisy} gives
+  computes. Replacing $\tau_W(u)$ by $\tau_0$ in Lemma~\ref{lem:noisy} above gives
   the \emph{proxy input}, i.e.,
   $\tilde x\coloneqq (\chat+\tau_0\xi)/|\chat+\tau_0\xi|$ if
   $\chat+\tau_0\xi\ne0$ and $\tilde x\coloneqq x_0$ otherwise, with
   $\xi\sim\Nn(0,I)$ in $\RR^n$. Unlike the distribution of $x$, the
   distribution of $\tilde x$ does not depend on the residual part $\Omega_W$: it
   depends only on $\chat$ and $\tau_0$, which $\Est$ computes. So $\Est$ can
-  estimate averages over $\tilde x$ (step~5) and draw exact samples of its
-  height (step~6).
+  estimate averages over $\tilde x$ (step~5 below) and draw exact samples of its
+  height (step~6 below).
   The bound $\Delta_W$ will cover the error of replacing $x$ by $\tilde x$, and also the
   rare inputs with $\lambda_W(u)\le0$.
 
@@ -654,9 +715,9 @@ will combine all five links.
   $\rho^2=\EE_\xi|\chat+\tau_0\xi|^2$. Each first-layer pre-activation
   $a_i\cdot(\chat+\tau_0\xi)$ has the distribution of
   $a_i\cdot\chat+\tau_0|a_i|Z$ with $Z\sim\Nn(0,1)$, and the second layer is
-  as in step~2. So $b_A$ is designed to approximate $\EE_{\tilde x}h(\tilde x)$.
+  as in step~2 above. So $b_A$ is designed to approximate $\EE_{\tilde x}h(\tilde x)$.
 
-  As for the world in step~2, split the agent's last hidden layer along
+  As for the world in step~2 above, split the agent's last hidden layer along
   $b_A$. For $z\in\RR^n$, let
   $\lambda(z)$ be the coefficient of $h(z)$ along $b_A$, $h^\perp(z)$ the rest
   of $h(z)$, and $S(z)$ the noise variance, i.e.,
@@ -665,7 +726,8 @@ will combine all five links.
   S(z)\coloneqq \nu_A|h^\perp(z)|^2.\]
   Let $\Omega_A$ be the residual part of $A_3$,
   i.e., $\Omega_A\coloneqq A_3\Pi_{b_A}$, with $\Pi_{b_A}$ as in
-  Lemma~\ref{lem:gauss}.
+  Lemma~\ref{lem:gauss} above.
+  The following lemma splits the agent's output in the same way as Lemma~\ref{lem:wsplit} above split the world's output.
   \begin{lemma}\label{lem:asplit}
     For every $z\in\RR^n$, $A(z)=\lambda(z)c_A+\Omega_Ah^\perp(z)$.
   \end{lemma}
@@ -674,6 +736,7 @@ will combine all five links.
   $A_3h^\perp(z)=\Omega_Ah^\perp(z)$. Hence, since $A_3b_A=c_A$,
   $A(z)=A_3h(z)=\lambda(z)c_A+\Omega_Ah^\perp(z)$, as claimed.
   \end{proof}
+  The following lemma, the agent's counterpart of Lemma~\ref{lem:noisy} above, gives the distribution of the agent's output over $\Omega_A$; step~6 below will draw proxy outputs from this distribution.
   \begin{lemma}\label{lem:agentout}
     The agent's output is $c_A$ times a coefficient plus isotropic
     noise, i.e., let $z$ be a fixed function of $W$, $A_1$, $A_2$, $c_A$ and
@@ -683,9 +746,9 @@ will combine all five links.
     $\RR^n$~\leanmark{1}.
   \end{lemma}
   \begin{proof}
-  Lemma~\ref{lem:agentout} is the Gaussian conditioning trick with the single
+  This lemma is the Gaussian conditioning trick with the single
   constraint $c_A=A_3b_A$; see \citet[arXiv v3, Lemma~G.7]{yang-2019-tp1}. The vector $b_A$ is a fixed function of $W$, $A_1$ and $A_2$, and
-  $A_3$ is independent of $(W,A_1,A_2,\xi)$. So, by Lemma~\ref{lem:gauss}
+  $A_3$ is independent of $(W,A_1,A_2,\xi)$. So, by Lemma~\ref{lem:gauss} above
   with $M=A_3$ and $D=(W,A_1,A_2,\xi)$, given $W$, $A_1$, $A_2$ and $\xi$,
   the matrix $\Omega_A$ is Gaussian and independent of $c_A=A_3b_A$, and the
   rows of $\Omega_A$ are independent $\Nn(0,\nu_A\Pi_{b_A})$ vectors. So
@@ -693,7 +756,7 @@ will combine all five links.
   $\Omega_A$ has the same distribution, and, since
   $\Pi_{b_A}h^\perp(z)=h^\perp(z)$, the term $\Omega_Ah^\perp(z)$ has the
   distribution $\Nn(0,\nu_A|h^\perp(z)|^2I)=\Nn(0,S(z)I)$. Hence, by
-  Lemma~\ref{lem:asplit}, $A(z)$ has the distribution
+  Lemma~\ref{lem:asplit} above, $A(z)$ has the distribution
   of $\lambda(z)c_A+\sqrt{S(z)}\,\eta$ given $W$, $A_1$, $A_2$, $c_A$ and $\xi$, as claimed.
   \end{proof}
   \begin{leanitems}
@@ -703,10 +766,10 @@ will combine all five links.
   and from Gaussian matrices $G_W$ and $G_A$, independent of each other and of
   $\Dd$, whose entries have variances $\nu_W$ and $\nu_A$,
   respectively; the residual parts are $G_W\Pi_{b_W}$ and $G_A\Pi_{b_A}$. With
-  \texttt{mlp2\_reb}, which proves Lemma~\ref{lem:asplit} at every input, and
-  \texttt{resid\_gauss}, this gives Lemma~\ref{lem:agentout} at each input.
+  \texttt{mlp2\_reb}, which proves Lemma~\ref{lem:asplit} above at every input, and
+  \texttt{resid\_gauss}, this gives Lemma~\ref{lem:agentout} above at each input.
   \end{leanitems}
-  The splitting of $A_3$ in Lemma~\ref{lem:asplit} is the Gaussian
+  The splitting of $A_3$ in Lemma~\ref{lem:asplit} above is the Gaussian
   conditioning trick of \citet{bolthausen-2014}, also used by
   \citet{bayati-montanari-2011} and by \citet{yang-2019-tp1} in Tensor Programs. Let $\tilde p$ be the
   failure probability at the proxy input, i.e.,
@@ -715,10 +778,10 @@ will combine all five links.
 
   \emph{Cost:} $2n^4+20n^3+O(n^2)$ operations, including $2n^3$ for $c_A=A_3b_A$. Almost all of these
   operations compute the product $A_2\hat h$. The cost model in Lean does not
-  charge for the weights of $B_n$. Computing these weights as in step~2 would
+  charge for the weights of $B_n$. Computing these weights as in step~2 above would
   take about $3n$ more operations.
 
-\item \textbf{A grid of heights.} By Lemma~\ref{lem:agentout}, the agent's output at $z$ is
+\item \textbf{A grid of heights.} By Lemma~\ref{lem:agentout} in step~3 above, the agent's output at $z$ is
   determined in distribution by $\lambda(z)$ and $S(z)$. This step defines the
   \emph{nodes}: a grid of $512n$ heights. Step~5 will tabulate estimates of
   two hidden-layer averages at the nodes, and step~6 will use these estimates to estimate $\lambda$ and
@@ -742,6 +805,7 @@ will combine all five links.
   \emph{Analysis:} The distribution of $\xi$ is invariant under all
   rotations, so the distribution of $\tilde x$ is invariant under the
   rotations that fix $\hat u$.
+  The following lemma uses this invariance to reduce each first-layer pre-activation of the agent at the proxy input to a function of the height and one random coordinate; step~5 below will use it to tabulate the agent's first layer by height.
   \begin{lemma}\label{lem:height}
     Given $\Dd$, assume $\chat\ne0$ and $\tau_0>0$, and let $s$ be the height of
     the proxy input $\tilde x$. Then $\tilde x=s\hat u+\sqrt{1-s^2}\,\chi$, with
@@ -785,7 +849,7 @@ will combine all five links.
   \emph{Cost:} $4n^3+O(n^2)$ operations. Almost all of these operations compute the products
   $a_i\cdot\hat u$ and $|a_i|^2$.
 
-\item \textbf{Tables by height.} So that step~6 can estimate $\lambda$ and
+\item \textbf{Tables by height.} So that step~6 below can estimate $\lambda$ and
   $S$, this step tabulates two quantities of the agent's last hidden vector $h(z)$: the
   alignment of $h(z)$ with $b_A$ and the energy of $h(z)$, i.e.,
   \[f(z)\coloneqq \frac{\langle h(z),b_A\rangle}{\sqrt n\,|b_A|},\qquad
@@ -794,7 +858,7 @@ will combine all five links.
   height is a node.
 
   \emph{Computation:} Let $J_z\coloneqq \lceil n^{1.5}\rceil-1$, and let $V$ be
-  as in step~4. For each node $g$ and $1\le i\le n^2$, let $X_{g,i}$ be
+  as in step~4 above. For each node $g$ and $1\le i\le n^2$, let $X_{g,i}$ be
   first-layer unit $i$ at height $s_g$, i.e.,
   $X_{g,i}\coloneqq \relu(s_g\alpha_i+\sqrt{1-s_g^2}\,\alpha^\perp_iV)$.
   Compute estimates $\bar h_{g,i}$ and $\bar h^{(2)}_{g,i}$ of $\EE_VX_{g,i}$
@@ -819,7 +883,7 @@ will combine all five links.
   \emph{Analysis:} This step tabulates $f$ and $\omega$ because the
   coefficient and the noise variance are functions of them.
   \begin{lemma}\label{lem:fomega}
-    The coefficient and the noise variance of Lemma~\ref{lem:agentout} are
+    The coefficient and the noise variance of Lemma~\ref{lem:agentout} above are
     functions of $f$, $\omega$ and $e_A$, i.e.,
     $\lambda(z)=f(z)/\sqrt{e_A}$ and $S(z)=\gamma_A(\omega(z)-f(z)^2)$ for
     every $z\in\RR^n$, where $\gamma_A\coloneqq n\nu_A=2/n$~\leanmark{1}.
@@ -844,10 +908,10 @@ will combine all five links.
   and the identity for $S$ as \texttt{sA\_eq}, which assumes $b_A\ne0$.
   \end{leanitems}
   By
-  Lemma~\ref{lem:height}, when $n$ is even, $\bar h_{g,i}$ and
+  Lemma~\ref{lem:height} above, when $n$ is even, $\bar h_{g,i}$ and
   $\bar h^{(2)}_{g,i}$ are the first two moments of first-layer unit $i$ over
   proxy inputs of height $s_g$; when $n$ is odd, $\bar h_{g,i}$ and $\bar h^{(2)}_{g,i}$ estimate these moments.
-  The second layer is estimated as in step~3.
+  The second layer is estimated as in step~3 above.
   So $\tilde f_g$ and $\tilde\omega_g$ are designed to approximate the averages
   of $f$ and $\omega$ over proxy inputs of height $s_g$.
 
@@ -863,7 +927,7 @@ will combine all five links.
 
 \item \textbf{Proxy outputs.} This step draws the heights of $K$ proxy
   inputs. For each proxy input, this step draws a proxy output from the
-  distribution of Lemma~\ref{lem:agentout}, with $\lambda$ and $S$ replaced by their tabulated
+  distribution of Lemma~\ref{lem:agentout} above, with $\lambda$ and $S$ replaced by their tabulated
   estimates.
 
   \emph{Computation:} To keep the noise variance positive, $\Est$ uses a
@@ -878,7 +942,7 @@ will combine all five links.
   s_k\coloneqq \frac{w_k}{\sqrt{w_k^2+\tau_0^2\sum_iG_{k,i}^2}}.\]
   Let $g_k\in\{0,\dots,512n-1\}$ index the node nearest to $s_k$, the larger
   at a tie. Compute the coefficient $\tilde\lambda_k$ and the noise variance $\tilde S_k$
-  from $\tilde f_{g_k}$ and $\tilde\omega_{g_k}$ by Lemma~\ref{lem:fomega}, and form the proxy output $y_k$, i.e.,
+  from $\tilde f_{g_k}$ and $\tilde\omega_{g_k}$ by Lemma~\ref{lem:fomega} above, and form the proxy output $y_k$, i.e.,
   \[\tilde\lambda_k\coloneqq \frac{\tilde f_{g_k}}{\sqrt{e_A}},\qquad
   \tilde S_k\coloneqq \gamma_A\max(S_0,\tilde\omega_{g_k}-\tilde f_{g_k}^2),\qquad
   y_k\coloneqq \tilde\lambda_kc_A+\sqrt{\tilde S_k}\,\eta_k.\]
@@ -886,6 +950,7 @@ will combine all five links.
   \emph{Analysis:} The vector $(w_k,\tau_0G_{k,1},\dots,\tau_0G_{k,n-1})$ has
   the distribution of the unnormalized proxy input $\chat+\tau_0\xi$ in
   coordinates whose first axis is $\hat u$.
+  The following lemma shows that the heights drawn in this step have exactly the distribution of the height of the proxy input; the proof of Lemma~\ref{lem:da} below will use this.
   \begin{lemma}\label{lem:seedheight}
     Given $\Dd$, if $\chat\ne0$ or $\tau_0>0$, then $s_k$ has exactly the
     distribution of the height $\tilde x\cdot\hat u$~\leanmark{1}.
@@ -915,6 +980,7 @@ will combine all five links.
   Flooring $\tilde\omega_{g_k}-\tilde f_{g_k}^2$ at $S_0$ does not increase
   the absolute error of this difference as an estimate of a target value that
   is at least $S_0$.
+  The following lemma states this; the proof of Lemma~\ref{lem:da} below will use it.
   \begin{lemma}\label{lem:floor}
     Flooring never increases the distance to a target value $Y\ge S_0$,
     i.e., $|\max(S_0,v)-Y|\le|v-Y|$ for reals $v$ and $Y\ge S_0$~\leanmark{1}.
@@ -936,13 +1002,13 @@ will combine all five links.
   deviations, averaged over the height, and the mixture comparison also
   accounts for exceptional directions~\leanmark{2}. A Hellinger bound on
   the distribution of the output bounds the difference of the square roots of
-  the failure probabilities. This gives the following lemma.
+  the failure probabilities. This gives the following lemma, which is the $\Delta_A$ link of the chain~\eqref{eq:chain} above.
   \begin{lemma}\label{lem:da}
-    For every $t\in\RR$ and on the good set $\Gg$ of ``Bounds over the residual
+    For every $t\in\RR$ and on the good set $\Gg$ defined below in ``Bounds over the residual
     parts'', the average of $\tilde p$ over $\Omega_A$ is close to
     $\tilde q(\Dd)$ on the square-root scale, i.e.,
     \[\bigl|\sqrt{\EE_{\Omega_A}\tilde p}-\sqrt{\tilde q(\Dd)}\bigr|\le\Delta_A~\leanmark{2},\]
-    where $\Delta_A>0$ is an explicit real depending only on $n$, given in the
+    where $\Delta_A>0$ is an explicit real depending only on $n$, given below in the
     Numerical certificates.
   \end{lemma}
   \begin{proof}[Proof sketch]
@@ -973,9 +1039,9 @@ will combine all five links.
   for random variables $X,Y$ with values in $[0,1]$, by the Cauchy--Schwarz
   inequality.
 
-  By Lemma~\ref{lem:agentout}, $\EE_{\Omega_A}\tilde p$ is the average over
+  By Lemma~\ref{lem:agentout} above, $\EE_{\Omega_A}\tilde p$ is the average over
   $\tilde x$ of $\Nn(\lambda(\tilde x)c_A,S(\tilde x)I)(B)$. By
-  Lemma~\ref{lem:seedheight}, $\tilde q(\Dd)$ is the average over the height
+  Lemma~\ref{lem:seedheight} above, $\tilde q(\Dd)$ is the average over the height
   $s$ of $\tilde x$ of the same Gaussian probability, with the tabulated
   coefficient and noise variance at the node nearest $s$ in place of
   $\lambda(\tilde x)$ and $S(\tilde x)$. The Lean proof bounds the difference
@@ -983,9 +1049,9 @@ will combine all five links.
   term is the fluctuation of $(\lambda,S)$ among proxy inputs of equal height,
   bounded through the $\chi^2$ divergence of a Gaussian mixture. The second
   term is the bias of the tables against the averages of $(\lambda,S)$ at
-  each height, bounded by \eqref{eq:hellevent}--\eqref{eq:hellmix} and by
-  Lemma~\ref{lem:floor}. The third term comes from the heights outside the
-  range of the nodes. The fourth term is the error of the rule of step~5 for
+  each height, bounded by \eqref{eq:hellevent}--\eqref{eq:hellmix} above and by
+  Lemma~\ref{lem:floor} above. The third term comes from the heights outside the
+  range of the nodes. The fourth term is the error of the rule of step~5 above for
   odd $n$, at most $10^{-20}$. The Numerical certificates will bound the sum of
   the four terms by $\Delta_A$, as claimed.
   \end{proof}
@@ -1003,7 +1069,7 @@ will combine all five links.
   i.e., about $1.6\cdot10^{18}$ at $n=8{,}000$. This
   generation cost is about $40$ times the charged cost
   of this step, but less than $4\cdot10^{-10}$ times $2n^7$, and less than
-  $2\cdot10^{-6}$ times the cost of step~7.
+  $2\cdot10^{-6}$ times the cost of step~7 below.
 
 \item \textbf{The failure fraction and the output.} This step evaluates $F$ on
   the proxy outputs. This step then scales and clips the fraction of proxy
@@ -1048,6 +1114,7 @@ will combine all five links.
   Given $\Dd$, the $K$ proxy outputs fail independently, each with
   probability $\tilde q(\Dd)$. A Chernoff bound then keeps $\sqrt R$ near
   $\sqrt{\tilde q}$.
+  The following lemma makes this precise; it is the $\Delta_s$ link of the chain~\eqref{eq:chain} above.
   \begin{lemma}\label{lem:chernoff}
     If, given $\Dd$, $KR\sim\mathrm{Bin}(K,\tilde q(\Dd))$, then, for
     every real $\Delta_s>0$, $\sqrt R$ is close to $\sqrt{\tilde q(\Dd)}$,
@@ -1055,7 +1122,7 @@ will combine all five links.
     $\PP_r(|\sqrt R-\sqrt{\tilde q(\Dd)}|>\Delta_s\mid\Dd)\le2e^{-K\Delta_s^2}$~\leanmark{1}.
   \end{lemma}
   \begin{proof}
-  Lemma~\ref{lem:chernoff} is standard; see \citet[Theorems~3--4]{okamoto-1958},
+  This lemma is standard; see \citet[Theorems~3--4]{okamoto-1958},
   which give $e^{-2K\Delta_s^2}+e^{-K\Delta_s^2}$ in place of
   $2e^{-K\Delta_s^2}$. Condition on $\Dd$, and let $q\coloneqq\tilde q(\Dd)$.
   If $q\in\{0,1\}$, then $R=q$ almost surely, and the probability is $0$. Let
@@ -1078,7 +1145,7 @@ will combine all five links.
   \begin{leanitems}
   \leanitem[1]{Part156Samp,Part232World}.
   \end{leanitems}
-  With $K=10^{12}$, the bound of Lemma~\ref{lem:chernoff} is $2e^{-100}$ at
+  With $K=10^{12}$, the bound of Lemma~\ref{lem:chernoff} above is $2e^{-100}$ at
   $\Delta_s=10^{-5}$, the value Lean uses for $n\ge11{,}883$, and
   $2e^{-25}<10^{-9}$ at $\Delta_s=5\cdot10^{-6}$, the value Lean uses for
   $8{,}000\le n\le11{,}882$. Errors on the square-root scale
@@ -1095,10 +1162,10 @@ will combine all five links.
   width of $F$.
 \end{enumerate}
 
-\subsection{Completion of the proof}
+\subsection{Completion of the proof}\label{sec:completion}
 
 \paragraph{Bounds over the residual parts.}
-This paragraph proves three bounds: the $\Delta_W$ link of the chain~\eqref{eq:chain}, and
+This paragraph proves three bounds: the $\Delta_W$ link of the chain~\eqref{eq:chain} above, and
 the concentration bounds for the two links marked ``conc.''. Given $\Dd$, the
 matrices $\Omega_W$ and $\Omega_A$ and the seed $r$ are independent and
 Gaussian, so $p$ is a function of
@@ -1106,8 +1173,8 @@ $(\Dd,\Omega_W,\Omega_A)$ and $\tilde p$ is a function of $(\Dd,\Omega_A)$.
 All three bounds hold on a good set $\Gg$ of values of $\Dd$. To define $\Gg$,
 let $\delta_{\mathrm{hid}},\mu_W,\delta_{\mathrm{ext}},\Delta_W>0$ be explicit
 reals that depend only on $n$; for an example, the Numerical certificates will
-give $\Delta_W$ and a bound on $\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$. For each $u$, let $H_u$ be the Hellinger distance of step~6 between
-the noisy copy of $\chat$ in Lemma~\ref{lem:noisy} and the noisy copy of
+give $\Delta_W$ and a bound on $\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$. For each $u$, let $H_u$ be the Hellinger distance of step~6 above between
+the noisy copy of $\chat$ in Lemma~\ref{lem:noisy} above and the noisy copy of
 $\chat$ that defines the proxy input, i.e.,
 $H_u\coloneqq H\bigl(\Nn(\chat,\tau_W(u)^2I),\Nn(\chat,\tau_0^2I)\bigr)$ if
 $\lambda_W(u)>0$, $\tau_W(u)>0$ and $\tau_0>0$, and $H_u\coloneqq\sqrt2$
@@ -1128,11 +1195,12 @@ $L_A\coloneqq \|\EE_{\tilde x}\zeta(\tilde x)\zeta(\tilde x)^\top\|_{\mathrm{op}
 Let $L_W$ be the same for the world, i.e., with $h_W^\perp$ and $u$ in place
 of $h^\perp$ and $\tilde x$. For real $L>0$ and $\sigma\in\RR$, let
 $\chi_L(\sigma)\coloneqq (e^{\sigma L}-1)/L$. Lemma~\ref{lem:conc} below will bound the moment
-generating functions of $p$ and $\tilde p$, by Lemma~\ref{lem:gbl}, a Gaussian
+generating functions of $p$ and $\tilde p$, by Lemma~\ref{lem:gbl} below, a Gaussian
 form of the geometric Brascamp--Lieb inequality
 \citep[Proposition~2.8]{bcct-2008}. Lemma~\ref{lem:frame}
 will bound $L_A$, by the Gaussian Poincar\'e inequality and a Schur test on
 pairs of proxy inputs.
+The following lemma proves the $\Delta_W$ link of the chain~\eqref{eq:chain} above, and bounds the probability that $\Dd$ lies outside the good set $\Gg$.
 \begin{lemma}\label{lem:dw}
   On $\Gg$, $\tilde p$ is close to the average of $p$ over $\Omega_W$, i.e.,
   \[\bigl|\sqrt{\EE_{\Omega_W}p}-\sqrt{\tilde p}\bigr|\le\Delta_W\ \text{for every }\Omega_A,
@@ -1146,7 +1214,7 @@ probability over $\Omega_W$ that $x\in T$. By Fubini's theorem,
 $\EE_{\Omega_W}p=\EE_uP_u$. Fix $u$, and let $f$ and $g$ be the densities of
 $\Nn(\chat,\tau_W(u)^2I)$ and $\Nn(\chat,\tau_0^2I)$, respectively. If $H_u=\sqrt2$, then
 $(\sqrt{P_u}-\sqrt{\tilde p})^2\le1\le H_u^2$, since
-$P_u,\tilde p\in[0,1]$. Otherwise, by Lemma~\ref{lem:noisy} and the
+$P_u,\tilde p\in[0,1]$. Otherwise, by Lemma~\ref{lem:noisy} above and the
 definition of $\tilde x$, $P_u=\int_Sf$ and $\tilde p=\int_Sg$ for the set
 $S$ of vectors whose direction lies in $T$, up to a null set. By the
 Cauchy--Schwarz inequality, $\int_S\sqrt{fg}\le\sqrt{P_u\tilde p}$, so
@@ -1163,6 +1231,7 @@ by a union bound,
 $\PP(\Dd\notin\Gg)\le\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$,
 as claimed.
 \end{proof}
+The following lemma is the main tool for the two concentration links of the chain~\eqref{eq:chain} above; Lemma~\ref{lem:conc} below will apply it to the residual parts of the world and of the agent.
 \begin{lemma}[Gaussian geometric Brascamp--Lieb inequality]\label{lem:gbl}
   Let $\mu$ be a Borel probability measure on a Euclidean space
   $\mathcal Z$, let
@@ -1176,10 +1245,11 @@ as claimed.
   \le\exp\Bigl(L^{-1}\!\int\ln\EE_Zf_z(Z)\,d\mu(z)\Bigr)~\leanmark{2}.\]
 \end{lemma}
 \begin{proof}
-Lemma~\ref{lem:gbl} follows from the Bou\'e--Dupuis formula
+This lemma follows from the Bou\'e--Dupuis formula
 \citep[Proposition~1.1]{lehec-2014}, by the argument with which
 \citet[Section~2]{lehec-2014} proves the Brascamp--Lieb inequality.
 \end{proof}
+The following lemma applies Lemma~\ref{lem:gbl} above to bound the moment generating functions of $p$ and $\tilde p$ over the residual parts, given upper bounds on the frame constants; these bounds give the two concentration links of the chain~\eqref{eq:chain} above.
 \begin{lemma}\label{lem:conc}
   Given $\Dd$, let $L'_W\ge L_W$ and $L'_A\ge L_A$ be positive reals. Then
   $p$ and $\tilde p$ concentrate around their averages over $\Omega_W$ and
@@ -1195,28 +1265,29 @@ $\Omega_A$, with $u$, $h_W^\perp$, $\nu_W$, $L'_W$ and $W_3$ in place of
 $\tilde x$, $h^\perp$, $\nu_A$, $L'_A$ and $A_3$. Let $L\coloneqq L'_A$, and
 let $\mu$ be the distribution of $\tilde x$, so that
 $\int\zeta\zeta^\top d\mu\preceq L\,I$. As in the proof of
-Lemma~\ref{lem:agentout}, given $\Dd$, the matrix $\Omega_A$ has the
+Lemma~\ref{lem:agentout} above, given $\Dd$, the matrix $\Omega_A$ has the
 distribution of $\sqrt{\nu_A}\,G\Pi_{b_A}$, with $G$ an $n\times n^2$ matrix of
 independent $\Nn(0,1)$ entries. So
 $\Omega_Ah^\perp(z)=\sqrt{\nu_A}\,|h^\perp(z)|\,G\zeta(z)$ for every $z$,
 jointly in distribution, and $\tilde p=\int\phi_z(G\zeta(z))\,d\mu(z)$, with
 $\phi_z(y)\coloneqq\mathbf 1[F(\lambda(z)c_A+\sqrt{\nu_A}\,|h^\perp(z)|\,y)>t]$.
 The function $\phi_z$ is constant where $\zeta(z)=0$. Apply
-Lemma~\ref{lem:gbl} with $m=n^2$ and $f_z\coloneqq e^{\sigma L\phi_z}$. The
-left side of Lemma~\ref{lem:gbl} is
+Lemma~\ref{lem:gbl} above with $m=n^2$ and $f_z\coloneqq e^{\sigma L\phi_z}$. The
+left side of Lemma~\ref{lem:gbl} above is
 $\EE_{\Omega_A}e^{\sigma\tilde p}$. Since $\phi_z\in\{0,1\}$,
 $\EE_Zf_z(Z)=1+(e^{\sigma L}-1)\EE_Z\phi_z(Z)$, and $\ln(1+y)\le y$ for
-$y>-1$. So the right side of Lemma~\ref{lem:gbl} is at most
+$y>-1$. So the right side of Lemma~\ref{lem:gbl} above is at most
 $\exp\bigl(\chi_L(\sigma)\int\EE_Z\phi_z(Z)\,d\mu(z)\bigr)$. Where
 $\zeta(z)\ne0$, $G\zeta(z)\sim\Nn(0,I)$; so, by Fubini's theorem,
 $\int\EE_Z\phi_z(Z)\,d\mu(z)=\EE_{\Omega_A}\tilde p$. Hence
 $\EE_{\Omega_A}e^{\sigma\tilde p}\le e^{\chi_{L'_A}(\sigma)\,\EE_{\Omega_A}\tilde p}$,
 as claimed.
 \end{proof}
+The following lemma bounds the frame constants that Lemma~\ref{lem:conc} above needs.
 \begin{lemma}\label{lem:frame}
   On $\Gg$, the frame constants are of order $1/n$, i.e., $L_W\le \vartheta_W/n$
   and $L_A\le \vartheta_A/n$ for explicit reals $\vartheta_W,\vartheta_A>0$
-  that depend only on $n$; the Numerical certificates give examples of
+  that depend only on $n$; the Numerical certificates below give examples of
   their values~\leanmark{3}.
 \end{lemma}
 \begin{proof}[Proof sketch for $L_A$]
@@ -1231,7 +1302,7 @@ and $\zeta\zeta^\top\preceq I$, for every real $d_0>0$,
 L_A\le\frac{\nu_A}{\gamma_Ad_0}\bigl(\|\Pi_{b_A}\operatorname{Cov}_{\tilde x}(h)\,\Pi_{b_A}\|_{\mathrm{op}}
 +|\Pi_{b_A}\EE_{\tilde x}h|^2\bigr)+\PP_{\tilde x}(S<\gamma_Ad_0),
 \end{equation}
-with $\Pi_{b_A}$ as in Lemma~\ref{lem:gauss}.
+with $\Pi_{b_A}$ as in Lemma~\ref{lem:gauss} above.
 
 The second part bounds the covariance by the Gaussian Poincar\'e inequality
 \citep[Theorem~3.20]{blm-2013}, which states that
@@ -1254,18 +1325,18 @@ is the average of $f(\xi)^\top B^\top B'f(\xi')$ over two independent proxy
 inputs, with $B'$ the value of $B$ at the second input. The Lean proof
 bounds this average by the Schur test \citep[Theorem~5.2]{halmos-sunder-1978},
 with explicit charges for exceptional pairs of inputs. With this bound
-on $\|D\|_{\mathrm{op}}$, \eqref{eq:framepoinc} bounds the covariance term
-of~\eqref{eq:framecut}. The Lean proof bounds
-the other two terms of~\eqref{eq:framecut} on $\Gg$, and then give
+on $\|D\|_{\mathrm{op}}$, \eqref{eq:framepoinc} above bounds the covariance term
+of~\eqref{eq:framecut} above. The Lean proof bounds
+the other two terms of~\eqref{eq:framecut} above on $\Gg$, and then give
 $L_A\le\vartheta_A/n$, as claimed. On the range $8{,}000\le n\le11{,}882$,
-they use a variant of~\eqref{eq:framecut}.
+they use a variant of~\eqref{eq:framecut} above.
 \end{proof}
 \begin{leanitems}
 \leanitem[1]{Part157Hell,Part157Repl,Part156Master}; \href{\leanrepo}{\leanstepC};
 \href{\leanrepo}{\leanstepF}.
 In Lean, $\bar\Delta$ is \texttt{HbarW}.
 \leanitem[2]{Part157Gp,Part157Mgf,Part158Final,Part156Comp}. Lean proves
-Lemma~\ref{lem:gbl} as \texttt{gaussGP}, by Ornstein--Uhlenbeck
+Lemma~\ref{lem:gbl} above as \texttt{gaussGP}, by Ornstein--Uhlenbeck
 interpolation.
 \leanitem[3]{Part159Hid,Part159Uncond,Part227Frame,Part236Frame,Part290Frame,Part293World}
 for $L_W$;
@@ -1276,26 +1347,26 @@ for $L_A$; \href{\leanrepo}{\leanstepC}, \href{\leanrepo}{\leanstepD},
 
 \paragraph{Assembly.}
 Say that $\Est$ \emph{errs} if it does not succeed. Following the chain~\eqref{eq:chain} of the
-High-level overview, split the event that $\Est$ errs into three events:
+Section~\ref{sec:keyidea} above, split the event that $\Est$ errs into three events:
 $\Dd\notin\Gg$; $\Dd\in\Gg$ and $|\sqrt R-\sqrt{\tilde q(\Dd)}|>\Delta_s$; or neither
-occurs and $\Est$ still errs. By Lemma~\ref{lem:dw}, the first
+occurs and $\Est$ still errs. By Lemma~\ref{lem:dw} above, the first
 event has probability at most
 $\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$ over $\Dd$.
-By Lemma~\ref{lem:chernoff}, the second event has probability at most
+By Lemma~\ref{lem:chernoff} above, the second event has probability at most
 $2e^{-K\Delta_s^2}$ over $r$. In the third event, let
 $Q\coloneqq\EE_{\Omega_A}\tilde p$. Lemmas~\ref{lem:da}
-and~\ref{lem:chernoff} give $|\sqrt R-\sqrt Q|\le\Delta_A+\Delta_s$, and Lemma~\ref{lem:dw}
+and~\ref{lem:chernoff} above give $|\sqrt R-\sqrt Q|\le\Delta_A+\Delta_s$, and Lemma~\ref{lem:dw} above
 gives $|\sqrt{\EE_{\Omega_W}p}-\sqrt{\tilde p}|\le\Delta_W$. Let
 $\hat z_+\coloneqq\max(1/100,\Gamma\max(0,\sqrt Q-\Delta_A-\Delta_s)^2)$ and
 $\hat z_-\coloneqq\Gamma(\sqrt Q+\Delta_A+\Delta_s)^2/10$. By the definition of $U$, as in the proof of
-Lemma~\ref{lem:window}, $\Est$ then errs only if $p>\hat z_+$, or if $p<\hat z_-$ and
-$\hat z_->1/1000$. These are tail events of the two links marked ``conc.'' in~\eqref{eq:chain}. Fix reals
+Lemma~\ref{lem:window} above, $\Est$ then errs only if $p>\hat z_+$, or if $p<\hat z_-$ and
+$\hat z_->1/1000$. These are tail events of the two links marked ``conc.'' in~\eqref{eq:chain} above. Fix reals
 $\sigma_+>0>\sigma_-$. Let $E_\pm$ be explicit functions of
 $(\Delta_A+\Delta_s,\Delta_W,\vartheta_W,\vartheta_A,\sigma_\pm)$ and of $\Gamma$, with no further dependence on $n$,
 and let $\Bb_\pm\coloneqq e^{nE_\pm}$. Only the Lean proof states $E_\pm$. Assume that
 $E_+\le0$, $E_-\le0$, $\Delta_A+\Delta_s+\Delta_W<1/\sqrt{100\Gamma}$ and
 $2(\Delta_A+\Delta_s)\le1/\sqrt{100\Gamma}$. For each $\Dd\in\Gg$, over $(\Omega_W,\Omega_A)$, Lemmas~\ref{lem:conc}
-and~\ref{lem:frame}, with the bound of Lemma~\ref{lem:dw}, give
+and~\ref{lem:frame} above, with the bound of Lemma~\ref{lem:dw} above, give
 probability at most $\Bb_+$ that $p>\hat z_+$, and at most
 $\Bb_-$ that $p<\hat z_-$ with $\hat z_->1/1000$. Hence the probability that $\Est$ errs is at most
 \[\delta(n)\coloneqq \delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}
@@ -1312,15 +1383,16 @@ in \texttt{Part196Master}.
 \end{leanitems}
 
 \paragraph{Numerical certificates.}
+The following lemma completes the proof of the success bound of the \bst{}, by checking that $\Est$ errs with probability at most $0.01$.
 \begin{lemma}\label{lem:numcert}
   For every integer $n\ge8{,}000$ and every $t\in\RR$, $\Est$ errs with
   probability at most $0.01$. If $n\ge11{,}883$, Lean gives explicit
   constants, which depend on $n$, that satisfy the assumptions of the
-  Assembly and give $\delta(n)\le0.01$. If $n\le11{,}882$, the
+  Assembly above and give $\delta(n)\le0.01$. If $n\le11{,}882$, the
   probability is at most $\delta_{\mathrm{low}}<0.00874$, for
   $\delta_{\mathrm{low}}$ defined below.
 \end{lemma}
-Lean proves Lemma~\ref{lem:numcert} on four ranges of $n$:
+Lean proves Lemma~\ref{lem:numcert} above on four ranges of $n$:
 $n\ge 16{,}200$~\leanmark{1}; $12{,}225\le n\le16{,}199$~\leanmark{2};
 $11{,}883\le n\le 12{,}224$~\leanmark{3}; and $8{,}000\le n\le 11{,}882$~\leanmark{4}.
 Lean checks the numerical certificates by exact rational enclosures,
@@ -1362,14 +1434,14 @@ most
 The first term bounds $\PP(\Dd\notin\Gg_{\mathrm{low}})$. The second and
 third terms together bound the averaged interval bounds, including the bound
 $1$ beyond the last interval. The last term bounds $2e^{-K\Delta_s^2}=2e^{-25}$~\leanmark{6}. On $\Gg_{\mathrm{low}}$, the frame bounds of
-Lemma~\ref{lem:frame} hold with $\vartheta_W=0.743425$ and $\vartheta_A=1.56$.
+Lemma~\ref{lem:frame} above hold with $\vartheta_W=0.743425$ and $\vartheta_A=1.56$.
 
 For odd $n\ge8{,}001$, the values $\bar h_{g,i}$ and $\bar h^{(2)}_{g,i}$ of the
-finite rule of step~5 are within $10^{-90}n^{-10}a$ of $\EE_VX_{g,i}$ and within
+finite rule of step~5 above are within $10^{-90}n^{-10}a$ of $\EE_VX_{g,i}$ and within
 $3\cdot10^{-90}n^{-10}a^2$ of $\EE_VX_{g,i}^2$, for every real $a$ with
 $|s_g\alpha_i|\le a$ and $0\le\sqrt{1-s_g^2}\,\alpha^\perp_i\le a$. For every odd $n\ge8{,}001$, on the good event of the proof for the range of
 $n$, Lean turns these errors into a change of at most $10^{-20}$ in
-$\sqrt{\tilde q}$, the fourth term in the proof of Lemma~\ref{lem:da}; for the
+$\sqrt{\tilde q}$, the fourth term in the proof of Lemma~\ref{lem:da} above; for the
 example above, it is the term $10^{-20}$ in $\Delta_A$~\leanmark{7}.
 \begin{leanitems}
 \leanitem*[1]{\leanstepG}.
@@ -1383,10 +1455,10 @@ example above, it is the term $10^{-20}$ in $\Delta_A$~\leanmark{7}.
 
 \paragraph{Total cost.}
 The step costs sum to $2m_W^2+1024n^5+4m_WJ_W+O(n^{4.5})+2Km_F^2+O(Knm_F)$,
-where $1024n^5$ is the cost of step~5 and $4m_WJ_W$ that of the rule
-$B_{J_W}$ of step~2; for $8{,}000\le n\le16{,}384$ the first is $22$ to $27$
+where $1024n^5$ is the cost of step~5 above and $4m_WJ_W$ that of the rule
+$B_{J_W}$ of step~2 above; for $8{,}000\le n\le16{,}384$ the first is $22$ to $27$
 times the second. The leading term
-$2m_W^2$ is the cost of the product $W_2\psi$ of step~2; one exact sample
+$2m_W^2$ is the cost of the product $W_2\psi$ of step~2 above; one exact sample
 computes the product $W_2\relu(W_1u)$, which has the same leading cost. The $K$ evaluations of $F$ cost about
 $2Km_F^2\approx10^{24}$ at $n=8{,}000$, far below $2n^7>4\cdot10^{27}$. For
 every $n\ge8{,}000$, the total is below $1.0003\cdot2n^7$~\leanmark{1}.
@@ -1398,10 +1470,10 @@ The cost model in Lean charges nothing for rational constants or for reading
 the seed. The Cost items of steps~1, 2, 3, 5 and~6 estimated this uncharged
 work. The sum of these estimates is below $2\cdot10^{18}$ at $n=8{,}000$,
 less than $10^{-9}$ times $2n^7$. Almost all of the sum comes from the
-Gaussian draws of step~6. These estimates are not checked in Lean.
+Gaussian draws of step~6 above. These estimates are not checked in Lean.
 
 \section{LLM usage}\label{sec:llm-usage}
-LLMs from multiple providers was used to discover, prove, and explain this result, via the following methodology.
+LLMs from multiple providers were used to discover, prove, and explain this result, via the following methodology.
 
 \paragraph{Discovery via informal proof.}
 LLMs produced the proofs under human direction. Claude Opus~5.5
@@ -1433,7 +1505,7 @@ the exposition, and made occasional direct changes, until the logic flow of
 the argument became sufficiently organized and clear to the author.
  
 
-\section{Related work}
+\section{Related work}\label{sec:related}
 
 \paragraph{ARC's program.}
 The Alignment Research Center (ARC) proposes to estimate the probability that
@@ -1475,37 +1547,35 @@ rate $p$ and an error of about $\varepsilon\sqrt p$. This error is smaller
 than $p$ itself only when $\varepsilon^2\lesssim p$, so that the estimate is
 right to within a constant factor, and then the time allowed is about $1/p$
 forward passes. That is also what sampling costs to estimate a probability
-$p$ to within a constant factor. So Conjecture~\ref{conj:msp}, as stated, does not
+$p$ to within a constant factor. So Conjecture~\ref{conj:msp} above, as stated, does not
 promise that a mechanistic estimator beats sampling on rare failures; ARC
 hopes to do better on structured models. The program $\Est$ of the \bst{} beats
 naive-99\% samplers on the target of $\Est$, $p\le U\le\max(10p,1/100)$: for every
 $p\le1/1000$, the cost of $\Est$ is more than $447$ times smaller than the expected cost
-of any naive-99\% sampler (Section~\ref{sec:comparison}). We prove no such lower bound for samplers that
+of any naive-99\% sampler (see Section~\ref{sec:comparison} above). We prove no such lower bound for samplers that
 need to succeed only for most networks, nor for importance sampling or
 splitting.
 
 \paragraph{Mechanistic estimation for random networks.}
-\citet{arc-2026-wide-mlps}
-estimate the expected output of a wide random MLP under Gaussian input by
-propagating cumulants, without running the network. Their theorems
-assume fixed depth and polynomial activations as the width $n\to\infty$. For
-tolerances $\varepsilon$ at least inverse-polynomial in $n$, they give mean
-squared error $O(\varepsilon^2)$ averaged over the weights. When
-$\varepsilon^2=O(1/n^2)$, their running time is $O(n/\varepsilon^2)$, against
-$\Theta(n^2/\varepsilon^2)$ for Monte Carlo. Their experiments use ReLU at
-width $256$ and beat sampling in error per FLOP, including on rare thresholded events. Whether such methods can match sampling
-at large depth is open there, and ARC's White-Box Estimation
-Challenge \citep{arc-2026-challenge,aicrowd-2026-phase2} asks contestants to estimate the same mean output, at width $256$ and depth
-$32$ in Phase~1 and width $1{,}024$ and depth $16$ in Phase~2, without
-requiring mechanistic methods. For one layer, \citet{hilton-2025-halfspaces} deductively
-estimates the probability that all output neurons are active (an orthant
-probability), matching the mean squared error of sampling averaged over the
-weights, up to logarithmic factors in the running time. Compared with this
-work, the \bst{} covers only depth two and prescribed width scalings,
-but it concerns a probability over a non-Gaussian input distribution produced
-by a larger network, holds with explicit constants at every $n\ge8{,}000$,
-and is checked in Lean.
-
+\citet{arc-2026-wide-mlps} estimate the expected output of a wide random MLP under Gaussian input by propagating cumulants, without running the network.
+Their paper includes a combination of theorems and empirical findings.
+Let us first compare the theorems there with the theorems here.
+Their theorems hold for every fixed depth, with polynomial activations and Gaussian inputs, asymptotically as the width $n\to\infty$ \citep[arXiv v3, Theorems~5.1--5.2]{arc-2026-wide-mlps}.
+For tolerances $\varepsilon$ at least inverse-polynomial in $n$, they give mean squared error $O(\varepsilon^2)$ averaged over the weights.
+When $\varepsilon^2=O(1/n^2)$, a factorized version of their algorithm runs in time $O(n/\varepsilon^2)$, against $\Theta(n^2/\varepsilon^2)$ for Monte Carlo; their basic version matches Monte Carlo up to constant factors.
+By comparison, the \bst{} applies to a more realistic setting in several ways.
+It uses ReLU networks, which are more realistic than networks with polynomial activations.
+Its inputs come from a non-Gaussian distribution produced by a larger network, which is more realistic than Gaussian inputs.
+It estimates the probability of a thresholded failure event rather than a mean output, and it holds with explicit constants at every $n\ge8{,}000$, at sizes comparable to frontier models, rather than asymptotically.
+It is also checked in Lean.
+On the other hand, the \bst{} covers only networks with two hidden layers and prescribed width scalings, while their theorems for polynomial activations cover every fixed depth.
+The two kinds of theorem also beat sampling for different reasons: their estimators save cost by analyzing the network whose output is estimated, under Gaussian inputs that are cheap to draw, while $\Est$ saves cost by analyzing the world network that produces the inputs.
+Let us now turn to their empirical findings, which use ReLU networks of width up to $256$ with $2$ to $12$ hidden layers.
+At width $256$, their factorized estimators beat sampling in mean squared error per FLOP by a factor of around $1{,}000$ with $2$ hidden layers and $10$ to $100$ with $4$ hidden layers, but underperform sampling with $8$ hidden layers at the highest cumulant order they test \citep[arXiv v3, Section~6.2]{arc-2026-wide-mlps}.
+Unlike their theorems, their experiments do involve thresholding: with $4$ hidden layers, they replace the final ReLU of the network by the indicator $\mathbf 1[z>3]$ and estimate the probability of the resulting rare events, with relative error under $30\%$ for probabilities about $100$ times smaller than the reciprocal of the number of samples that the same FLOP budget would buy \citep[arXiv v3, Section~6.6]{arc-2026-wide-mlps}.
+These findings suggest that mechanistic estimators can beat sampling for random ReLU networks with more hidden layers than the \bst{} covers.
+Their paper describes the dependence of its methods on depth as difficult to analyze precisely, and ARC's White-Box Estimation Challenge \citep{arc-2026-challenge,aicrowd-2026-phase2} asks contestants to estimate the same mean output, at width $256$ and depth $32$ in Phase~1 and width $1{,}024$ and depth $16$ in Phase~2, without requiring mechanistic methods.
+For one layer, \citet{hilton-2025-halfspaces} deductively estimates the probability that all output neurons are active (an orthant probability), matching the mean squared error of sampling averaged over the weights, up to logarithmic factors in the running time.
 \paragraph{Other approaches.}
 Rare-event methods estimate failure probabilities of networks with fewer
 samples, by importance sampling or multilevel
@@ -1563,15 +1633,15 @@ input widths.
 \appendix
 \section{Network sizes}\label{app:sizes}
 
-Table~\ref{tab:sizes-app} repeats Table~\ref{tab:sizes}, with fuller notes in
+Table~\ref{tab:sizes-app} below repeats Table~\ref{tab:sizes} of Section~\ref{sec:setting} above, with fuller notes in
 its caption. The input dimension of $A$ is comparable to the
-embedding widths of the models in Table~\ref{tab:sizes-app}, but its hidden width and weight count are
+embedding widths of the models in Table~\ref{tab:sizes-app} below, but its hidden width and weight count are
 far larger: $A$ has about $n^4$ weights, $4.1\cdot10^{15}$ at $n=8{,}000$,
 while all of Kimi K3 has a reported $2.8\cdot10^{12}$
 parameters~\citep{kimi-2026-k3}. The failure metric $F$ has hidden width
 $\lceil n^{1.5}\rceil=715{,}542$ at $n=8{,}000$, which is closer in size to one
 mixture-of-experts layer, i.e., to the values $524{,}288\le h\le2{,}752{,}512$
-of Table~\ref{tab:sizes-app}. The transformer MLPs also differ in kind: they are
+of Table~\ref{tab:sizes-app} below. The transformer MLPs also differ in kind: they are
 trained, use gated activations rather than ReLU, have one
 hidden layer, and sit between attention layers, while $A$ is a random dense
 ReLU network with two hidden layers.
@@ -1595,7 +1665,7 @@ The configuration of Muse Spark Open sets no shared experts. The official Muse S
 \end{table}
 
 \section{Lean files}\label{app:files}
-The extracted project has $5{,}833$ modules: the import closure of the modules of the two Lean theorems that state the bounds of the \bst{}, \texttt{Part293.classifier\_stated2\_8000} and \texttt{Part289.progOut\_run2}, together with two modules, \texttt{Part288Audit} and \texttt{Part289All}, that contain only imports and axiom-audit commands. Of these modules, $4{,}290$ define a declaration that the proofs of these two theorems use. The table assigns every module to one group (groups S0--S10 follow Section~\ref{sec:program}: S0 is the setting, S1 the definition of $\Est$, S2 and S3 what is known after step~4, S4 what is known after step~6, S5 the assembly, S6--S9 the numerical certificates on the four ranges of $n$, and S10 the total cost; S11 holds modules that are compiled because they are imported, but contribute no declaration to these proofs). A script checks that the groups cover every module. Parts are module-name prefixes \texttt{BstLean.Part<k>}.
+The extracted project has $5{,}833$ modules: the import closure of the modules of the two Lean theorems that state the bounds of the \bst{}, \texttt{Part293.classifier\_stated2\_8000} and \texttt{Part289.progOut\_run2}, together with two modules, \texttt{Part288Audit} and \texttt{Part289All}, that contain only imports and axiom-audit commands. Of these modules, $4{,}290$ define a declaration that the proofs of these two theorems use. The table assigns every module to one group (groups S0--S10 follow Section~\ref{sec:program} above: S0 is the setting, S1 the definition of $\Est$, S2 and S3 what is known after step~4, S4 what is known after step~6, S5 the assembly, S6--S9 the numerical certificates on the four ranges of $n$, and S10 the total cost; S11 holds modules that are compiled because they are imported, but contribute no declaration to these proofs). A script checks that the groups cover every module. Parts are module-name prefixes \texttt{BstLean.Part<k>}.
 {\footnotesize
 \input{appendix.tex}
 }
