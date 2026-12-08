@@ -101,13 +101,22 @@ For $8{,}000\le n\le16{,}384$ (comparable to the embedding width of current fron
 The Beating Sampling Theorem and its proof are checked in Lean, and the translation of the Beating Sampling Theorem's assumptions and conclusions into Lean has been checked by GPT-6-Astra (high effort) and Claude Opus~5.5 (medium effort).
 \end{abstract}
 
-\section{Introduction}\label{sec:motivation}
+\section{Introduction}\label{sec:introduction}
 
-This paper is the result of an experiment in human--LLM collaboration on mathematical interpretability research and exposition.  While I, Andrew Critch, wrote the title and this introduction, the remainder of the content was written primarily by Claude-Opus-5.5 (medium effort, in Claude Code), with heavy editorial input from myself and GPT-6-Astra (high effort, in Codex). The paper describes technical work produced and formalized primarily by the same two models, in a collaboration enabled by javascript tools for them to send messages to each other. If you are primarily interested in how LLM agents were used to produce, formalize, and explain the result, please see Section \ref{sec:llm-usage}. 
+This paper is the result of an experiment in human--LLM collaboration on mathematical interpretability research and exposition.  While I, Andrew Critch, wrote the title and this introduction, the remainder of the content was written primarily by Claude-Opus-5.5 (medium effort, in Claude Code), with heavy editorial input from myself and GPT-6-Astra (high effort, in Codex). The paper describes technical work produced primarily by the same two models. This work was translated into a formal Lean proof by GPT-6.1-Sol with help from Claude-Opus-5.5, in a collaboration enabled by javascript tools for the different AI models sending messages to each other. If you are primarily interested in how LLM agents were used to produce, formalize, and explain the result, please see Section~\ref{sec:llm-usage}. 
 
-I called our main result the Beating Sampling Theorem, because it shows how ``white-box'' statistical methods --- or arguably, mechanistic interpretability techniques --- are much more efficient than naive statistical sampling methods for estimating the frequency of rare events in neural network behavior.  Notably, mechanistic analysis is applied not only to the ``agent'' networks, but to the world (or world model) from which their inputs are drawn.
+I called our main result the Beating Sampling Theorem, because it shows how ``white-box'' statistical methods --- or arguably, mechanistic interpretability techniques --- 
+are more than 447 times more efficient than naive statistical sampling methods for estimating similar upper bounds on the frequency of rare events in neural network behavior, at least amongst 99\% of the generic (untrained) networks examined here with two hidden layers.  
+Notably, mechanistic analysis is applied not only to the ``agent'' networks, but to the world (or world model) from which their inputs are drawn.
+In our setting, the world (model) is so expensive to sample from that most of the cost savings actually come from analyzing the world rather than the agent.
 
-I was inspired to pursue this question by the Alignment Research Center (ARC), and by my own nagging sense that the mechanistic interpretability of the world should also be represented in mathematical intepretability research, as well as the cost of sampling from or analyzing the world. Previous work by ARC in this area has represented and analyzed primarily the mechanisms and sampling costs of the agent, not the world.  I also wanted to produce concrete, non-aysmptotic estimates of the computational costs and savings enabled by mechanistic analysis, at network scales somewhat comparable to current frontier AI models.
+I was inspired to pursue this question by the Alignment Research Center (ARC), 
+and by my own nagging sense that the mechanistic interpretability of the world should also be represented in mathematical interpretability research,
+along with the cost of sampling from or analyzing the world. 
+Previous work by ARC in this area \citep{arc-2025-competing,arc-2026-wide-mlps} has represented and analyzed primarily the mechanisms and sampling costs of the agent, not the world.
+I also wanted to produce concrete, non-asymptotic estimates of the computational costs and savings enabled by mechanistic analysis, 
+at input widths comparable to current frontier AI models, 
+in settings where the agent network parameter count is within a factor of a few thousand of current frontier models (but the world is still about half a trillion times larger than the agent).
 
 I'm not sure if everyone will consider the methods here ``mechanistic'' enough to be deserving of the term ``mechanistic estimation''.  In case of objections, I would offer the term ``perspicacious estimation'', as the estimation method peers into the innards of the network, and makes use of that insight to drastically reduce estimation costs.
 
@@ -117,12 +126,19 @@ The statistical behavior of a neural network over an input distribution is usual
 \begin{enumerate}
 \item \textbf{(sample count)} low-probability catastrophic events may require large numbers of samples to rule out, yielding high costs for eval-based safety assessments;
 \item \textbf{(cost per sample)} for certain high-risk applications, access to real-world inputs is difficult, yielding a prohibitively high cost per sample; and
-\item \textbf{(evaluation risk)} even in a testing environment, running a network with powerful cyberspace capabilities can compromise its containment, as in the infamous OpenAI–Huggingface intrusion.
+\item \textbf{(evaluation risk)} even in a testing environment, running a network with powerful cyberspace capabilities can compromise its containment, as in the infamous OpenAI / Hugging Face intrusion.
 \end{enumerate}
 
-By contrast, mechanistic interpretability methods aim to understand a network's behavior by analyzing its internal structure after training. Alignment problems may thus be addressed by looking for sources of malignment inside the network and ruling them out, or validating the presence of alignment mechanisms. If successful, mechanistic safety approaches could hence reduce all three of the costs above: large sampling counts, high costs per sample, and evaluation risks.
+By contrast, mechanistic interpretability methods aim to understand a network's behavior by analyzing its internal structure after training.
+Alignment problems may thus be addressed by looking for sources of misalignment inside the network and ruling them out, or by validating the presence of alignment mechanisms.
+If successful, mechanistic safety approaches could hence reduce all three of the costs above: large sampling counts, high costs per sample, and evaluation risks.
 
-This note exhibits a process for estimating the failure rate of a random MLP, under a random failure metric and an arbitrary threshold.  It follows on the work of the Alignment Research Center (ARC) on their ``Matching Sampling Principle'' \citep{arc-2025-competing,arc-2026-wide-mlps} as discussed in the Related Work section at the end.  Unlike ARC's asymptotic width guarantees, our guarantees use explicit network dimensions, and we analyze a non-Gaussian input distribution generated by another, larger neural network rather than the Gaussian inputs of \citet{arc-2026-wide-mlps}.
+As a first step in this direction, this paper studies random untrained networks.
+It exhibits a process for upper-bounding the failure rate of a random ReLU MLP with two hidden layers under a random failure metric and an arbitrary threshold.
+Its savings address a computational form of the cost per sample above: the inputs come from a much larger ``world'' network whose weights the process analyzes instead of sampling from it.
+This paper follows on ARC's work on their ``Matching Sampling Principle'' \citep{arc-2025-competing,arc-2026-wide-mlps}, as discussed in Section~\ref{sec:related} below.
+Unlike ARC's asymptotic width guarantees, our guarantees use explicit network dimensions, and we analyze a non-Gaussian input distribution generated by another, larger neural network rather than the Gaussian inputs of \citet{arc-2026-wide-mlps}.
+On the other hand, their theorems cover every fixed depth for polynomial activations, while ours cover only two hidden layers.
 
 % The size-comparison table, shown in Section 3 and again in Appendix A.
 \newcommand{\sizestable}{%
@@ -167,7 +183,7 @@ parameters of the whole model; see Appendix~\ref{app:sizes} below.}
 We also need some way of representing the complexity of the broader world from which the agent will receive inputs.
 For that, consider a much larger ``world'' network $W\in\mathrm{MLP}(2n,\lceil n^{3.5}\rceil,2,n)$.
 This world and agent will not interact sequentially, so the ``agent'' is not very agent-like; these terms were chosen mainly to represent their relative sizes.
-Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly a trillion) times more parameters in the world network than in the agent network when we later prove the \bst{}.
+Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly half a trillion at $n=8{,}000$) times more parameters in the world network than in the agent network when we later prove the \bst{}.
 Because the world network is the most costly part of sampling, the procedure $\Est$ of the \bst{} saves cost by analyzing the world's weights instead of repeatedly sampling from the world.
 At $n=8{,}000$, one multiplication by the world's middle weight matrix costs more than $4\cdot10^{27}$ operations, while the steps of $\Est$ that do not involve $W$ cost about $1.07\cdot10^{24}$ operations, mostly for $10^{12}$ evaluations of $F$, as Section~\ref{sec:program} below will show.
 For a world that is smaller than the agent, $\Est$ would need to be adapted to calculations focused on the agent's weights rather than the world's weights.
@@ -367,7 +383,8 @@ Finally, Section~\ref{sec:completion} will combine the lemmas into the \bst{}.
 \paragraph{Notation.} For vectors, $|\cdot|$ is the Euclidean norm, $\langle\cdot,\cdot\rangle$ the inner product, and $\cos\angle(y,z)\coloneqq \langle y,z\rangle/(|y||z|)$.
 $I$ is the identity matrix of the size the context requires.
 $\SSS^{k-1}$ is the unit sphere of $\RR^k$.
-For example, $\PP_u$ and $\EE_u$ average over $u$ only, holding the networks and the seed fixed; other subscripts work the same way.
+A subscript on $\PP$ or $\EE$ lists the only variables that it averages over.
+For example, $\PP_u$ and $\EE_u$ average over $u$ only, holding the networks and the seed fixed.
 An unsubscripted $\PP$ or $\EE$ is over $(W,A,F,r)$.
 
 \paragraph{Weight matrices.}
@@ -601,17 +618,21 @@ will combine all five links.
 
   \emph{Analysis:} Let $h_W:\RR^N\to\RR^{m_W}$ be the map to the world's
   last hidden layer, i.e., $h_W\coloneqq \relu\circ W_2\circ\relu\circ W_1$.
-  The estimates are computed layer by layer. The first-layer unit $i$ has mean
+  The estimates are computed layer by layer.
+  The first-layer unit $i$ has mean
   $\EE_u\relu(v_i\cdot u)=|v_i|\,\EE_u\relu(u_1)$, and $\psi_i$ estimates this mean.
   The vector $b_W$ estimates $\EE_uh_W(u)$ by treating each second-layer
   pre-activation as a Gaussian with mean $(W_2\psi)_i$ and variance
-  $\varsigma_W^2$. The rule $B_J$ approximates each such Gaussian expectation:
+  $\varsigma_W^2$.
+  The rule $B_J$ approximates each such Gaussian expectation:
   $B_J[\Phi]\to\EE_Z\Phi(Z)$ as $J\to\infty$, for $Z\sim\Nn(0,1)$ and
-  continuous $\Phi$ of polynomial growth. The arc-cosine kernel motivates
-  $\ell_0^2$ as an estimate of $\cos^2\angle(h_W(u),b_W)$ for most $u$. The
-  proof will use about $\psi$, $b_W$ and $\ell_0$ only the
-  bound $\Delta_W$, the frame bound of Lemma~\ref{lem:frame} below, and the events
-  that define the good set $\Gg$ in the paragraph ``Bounds over the residual parts'' below.
+  continuous $\Phi$ of polynomial growth.
+  The arc-cosine kernel motivates
+  $\ell_0^2$ as an estimate of $\cos^2\angle(h_W(u),b_W)$ for most $u$.
+  The proof will not assume that $\psi$, $b_W$ and $\ell_0$ are accurate;
+  it will use only the bound $\Delta_W$, the frame bound of
+  Lemma~\ref{lem:frame} below, and the events that define the good set
+  $\Gg$ in the paragraph ``Bounds over the residual parts'' below.
 
   Let $\Omega_W$ be the residual part of $W_3$,
   i.e., $\Omega_W\coloneqq W_3\Pi_{b_W}$, with $\Pi_{b_W}$ as in
@@ -628,9 +649,14 @@ will combine all five links.
   $W_3h_W^\perp(u)=\Omega_Wh_W^\perp(u)$. Hence, since $W_3b_W=\chat$,
   $W(u)=W_3h_W(u)=\lambda_W(u)\chat+\Omega_Wh_W^\perp(u)$, as claimed.
   \end{proof}
-  Lemma~\ref{lem:wsplit} above gives the distribution of $x$. For each $u$ with
-  $\lambda_W(u)>0$, let the \emph{world noise scale} be
+  To turn Lemma~\ref{lem:wsplit} above into the distribution of $x$, the
+  next lemma will need a scale for its noise.
+  For each $u$ with $\lambda_W(u)>0$, let the \emph{world noise scale} be
   \[\tau_W(u)\coloneqq \frac{\sqrt{\nu_W}\,|h_W^\perp(u)|}{\lambda_W(u)}.\]
+  The following lemma establishes that, over the residual part
+  $\Omega_W$, the input $x$ is the direction of $\chat$ plus Gaussian
+  noise of scale $\tau_W(u)$; it is the step from
+  Lemma~\ref{lem:gauss} above to the proxy input below.
   \begin{lemma}\label{lem:noisy}
     For each $u$ with $\lambda_W(u)>0$, $x$ is the direction of a noisy copy
     of $\chat$, i.e., given $W_1$, $W_2$ and $\chat$, the distribution of $x$
@@ -738,12 +764,13 @@ will combine all five links.
   \end{proof}
   The following lemma, the agent's counterpart of Lemma~\ref{lem:noisy} above, gives the distribution of the agent's output over $\Omega_A$; step~6 below will draw proxy outputs from this distribution.
   \begin{lemma}\label{lem:agentout}
-    The agent's output is $c_A$ times a coefficient plus isotropic
-    noise, i.e., let $z$ be a fixed function of $W$, $A_1$, $A_2$, $c_A$ and
-    $\xi$, with values in $\RR^n$. Then, given $W$, $A_1$, $A_2$, $c_A$ and
+    Let $z$ be a fixed function of $W$, $A_1$, $A_2$, $c_A$ and
+    $\xi$, with values in $\RR^n$.
+    Then, given $W$, $A_1$, $A_2$, $c_A$ and
     $\xi$, the distribution of $A(z)$ over $\Omega_A$ is that of
     $\lambda(z)c_A+\sqrt{S(z)}\,\eta$, with $\eta\sim\Nn(0,I)$ in
-    $\RR^n$~\leanmark{1}.
+    $\RR^n$, i.e., the agent's output at $z$ is $c_A$ times a coefficient
+    plus isotropic noise~\leanmark{1}.
   \end{lemma}
   \begin{proof}
   This lemma is the Gaussian conditioning trick with the single
@@ -863,8 +890,8 @@ will combine all five links.
   $X_{g,i}\coloneqq \relu(s_g\alpha_i+\sqrt{1-s_g^2}\,\alpha^\perp_iV)$.
   Compute estimates $\bar h_{g,i}$ and $\bar h^{(2)}_{g,i}$ of $\EE_VX_{g,i}$
   and $\EE_VX_{g,i}^2$. For even $n$, use the exact closed forms of these expectations. For odd
-  $n$, use a finite arithmetic rule whose error the Numerical certificates
-  will bound~\leanmark{1}. Estimate the spread of the second-layer
+  $n$, use a finite arithmetic rule, whose error the paragraph
+  ``Numerical certificates'' below will bound~\leanmark{1}. Estimate the spread of the second-layer
   pre-activations, i.e.,
   $\varsigma_g\coloneqq \sqrt{\nu_A(\sum_i\bar h^{(2)}_{g,i}-|\bar h_g|^2)}$.
   For $1\le j\le n^2$, let
@@ -880,8 +907,9 @@ will combine all five links.
   \leanitem[1]{Part272Stated,Part272Even,Part278Err}.
   \end{leanitems}
 
-  \emph{Analysis:} This step tabulates $f$ and $\omega$ because the
-  coefficient and the noise variance are functions of them.
+  \emph{Analysis:} This step tabulates $f$ and $\omega$ because, as the
+  following lemma shows, the coefficient and the noise variance are
+  functions of them.
   \begin{lemma}\label{lem:fomega}
     The coefficient and the noise variance of Lemma~\ref{lem:agentout} above are
     functions of $f$, $\omega$ and $e_A$, i.e.,
@@ -999,17 +1027,22 @@ will combine all five links.
   $\Nn(\lambda c_A,SI)$ with nearby $(\lambda,S)$ are close in Hellinger
   distance. Among proxy inputs of equal height, $\lambda$ and $\sqrt S$ deviate
   little from their conditional means; Lean bounds moments of these
-  deviations, averaged over the height, and the mixture comparison also
-  accounts for exceptional directions~\leanmark{2}. A Hellinger bound on
+  deviations, averaged over the height.
+  At each height, Lean compares the mixture of the Gaussians
+  $\Nn(\lambda c_A,SI)$ over the directions of the proxy input with a
+  single Gaussian, through their $\chi^2$ divergence; the directions where
+  the deviations fall outside a fixed window are left out of this
+  comparison, and their probability is charged as a separate error
+  term~\leanmark{2}. A Hellinger bound on
   the distribution of the output bounds the difference of the square roots of
   the failure probabilities. This gives the following lemma, which is the $\Delta_A$ link of the chain~\eqref{eq:chain} above.
   \begin{lemma}\label{lem:da}
-    For every $t\in\RR$ and on the good set $\Gg$ defined below in ``Bounds over the residual
-    parts'', the average of $\tilde p$ over $\Omega_A$ is close to
+    For every $t\in\RR$ and on the good set $\Gg$ defined below in the
+    paragraph ``Bounds over the residual parts'', the average of $\tilde p$ over $\Omega_A$ is close to
     $\tilde q(\Dd)$ on the square-root scale, i.e.,
     \[\bigl|\sqrt{\EE_{\Omega_A}\tilde p}-\sqrt{\tilde q(\Dd)}\bigr|\le\Delta_A~\leanmark{2},\]
-    where $\Delta_A>0$ is an explicit real depending only on $n$, given below in the
-    Numerical certificates.
+    where $\Delta_A>0$ is an explicit real depending only on $n$, given
+    below in the paragraph ``Numerical certificates''.
   \end{lemma}
   \begin{proof}[Proof sketch]
   The full proof is in Lean. Fix $t$ and $\Dd\in\Gg$, and let
@@ -1052,7 +1085,8 @@ will combine all five links.
   each height, bounded by \eqref{eq:hellevent}--\eqref{eq:hellmix} above and by
   Lemma~\ref{lem:floor} above. The third term comes from the heights outside the
   range of the nodes. The fourth term is the error of the rule of step~5 above for
-  odd $n$, at most $10^{-20}$. The Numerical certificates will bound the sum of
+  odd $n$, at most $10^{-20}$.
+  The paragraph ``Numerical certificates'' below will bound the sum of
   the four terms by $\Delta_A$, as claimed.
   \end{proof}
   \begin{leanitems}
@@ -1155,7 +1189,8 @@ will combine all five links.
   $\sqrt p\ge0.0316$ wherever $\max(10p,1/100)=10p$, i.e.,
   $p\ge1/1000$. Hence, if $p\ge1/1000$ and $|\sqrt R-\sqrt p|\le0.01$, then
   $0.467\le R/p\le1.733$, inside $[1/\Gamma,10/\Gamma]$, the window's range for
-  $R/p$, as claimed.
+  $R/p$.
+  So an error of $0.01$ on the square-root scale keeps $R$ in the window.
 
   \emph{Cost:} $K(2m_F^2+2nm_F+O(m_F))$ operations, i.e., one evaluation of $F$
   on each of the $K$ proxy outputs, where $m_F\coloneqq \lceil n^{1.5}\rceil$ is the hidden
@@ -1172,8 +1207,10 @@ Gaussian, so $p$ is a function of
 $(\Dd,\Omega_W,\Omega_A)$ and $\tilde p$ is a function of $(\Dd,\Omega_A)$.
 All three bounds hold on a good set $\Gg$ of values of $\Dd$. To define $\Gg$,
 let $\delta_{\mathrm{hid}},\mu_W,\delta_{\mathrm{ext}},\Delta_W>0$ be explicit
-reals that depend only on $n$; for an example, the Numerical certificates will
-give $\Delta_W$ and a bound on $\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$. For each $u$, let $H_u$ be the Hellinger distance of step~6 above between
+reals that depend only on $n$; as an example, the paragraph ``Numerical
+certificates'' below will give $\Delta_W$ and a bound on
+$\delta_{\mathrm{hid}}+\mu_W/\Delta_W^2+\delta_{\mathrm{ext}}$.
+For each $u$, let $H_u$ be the Hellinger distance of step~6 above between
 the noisy copy of $\chat$ in Lemma~\ref{lem:noisy} above and the noisy copy of
 $\chat$ that defines the proxy input, i.e.,
 $H_u\coloneqq H\bigl(\Nn(\chat,\tau_W(u)^2I),\Nn(\chat,\tau_0^2I)\bigr)$ if
@@ -1197,7 +1234,7 @@ of $h^\perp$ and $\tilde x$. For real $L>0$ and $\sigma\in\RR$, let
 $\chi_L(\sigma)\coloneqq (e^{\sigma L}-1)/L$. Lemma~\ref{lem:conc} below will bound the moment
 generating functions of $p$ and $\tilde p$, by Lemma~\ref{lem:gbl} below, a Gaussian
 form of the geometric Brascamp--Lieb inequality
-\citep[Proposition~2.8]{bcct-2008}. Lemma~\ref{lem:frame}
+\citep[Proposition~2.8]{bcct-2008}. Lemma~\ref{lem:frame} below
 will bound $L_A$, by the Gaussian Poincar\'e inequality and a Schur test on
 pairs of proxy inputs.
 The following lemma proves the $\Delta_W$ link of the chain~\eqref{eq:chain} above, and bounds the probability that $\Dd$ lies outside the good set $\Gg$.
@@ -1287,8 +1324,8 @@ The following lemma bounds the frame constants that Lemma~\ref{lem:conc} above n
 \begin{lemma}\label{lem:frame}
   On $\Gg$, the frame constants are of order $1/n$, i.e., $L_W\le \vartheta_W/n$
   and $L_A\le \vartheta_A/n$ for explicit reals $\vartheta_W,\vartheta_A>0$
-  that depend only on $n$; the Numerical certificates below give examples of
-  their values~\leanmark{3}.
+  that depend only on $n$; the paragraph ``Numerical certificates'' below
+  gives examples of their values~\leanmark{3}.
 \end{lemma}
 \begin{proof}[Proof sketch for $L_A$]
 The full proof is in Lean. Fix $\Dd\in\Gg$, with $\tau_0>0$. Let
@@ -1327,9 +1364,10 @@ bounds this average by the Schur test \citep[Theorem~5.2]{halmos-sunder-1978},
 with explicit charges for exceptional pairs of inputs. With this bound
 on $\|D\|_{\mathrm{op}}$, \eqref{eq:framepoinc} above bounds the covariance term
 of~\eqref{eq:framecut} above. The Lean proof bounds
-the other two terms of~\eqref{eq:framecut} above on $\Gg$, and then give
-$L_A\le\vartheta_A/n$, as claimed. On the range $8{,}000\le n\le11{,}882$,
-they use a variant of~\eqref{eq:framecut} above.
+the other two terms of~\eqref{eq:framecut} above on $\Gg$, and then gives
+$L_A\le\vartheta_A/n$, as claimed.
+On the range $8{,}000\le n\le11{,}882$,
+it uses a variant of~\eqref{eq:framecut} above.
 \end{proof}
 \begin{leanitems}
 \leanitem[1]{Part157Hell,Part157Repl,Part156Master}; \href{\leanrepo}{\leanstepC};
@@ -1346,7 +1384,7 @@ for $L_A$; \href{\leanrepo}{\leanstepC}, \href{\leanrepo}{\leanstepD},
 \end{leanitems}
 
 \paragraph{Assembly.}
-Say that $\Est$ \emph{errs} if it does not succeed. Following the chain~\eqref{eq:chain} of the
+Say that $\Est$ \emph{errs} if it does not succeed. Following the chain~\eqref{eq:chain} of
 Section~\ref{sec:keyidea} above, split the event that $\Est$ errs into three events:
 $\Dd\notin\Gg$; $\Dd\in\Gg$ and $|\sqrt R-\sqrt{\tilde q(\Dd)}|>\Delta_s$; or neither
 occurs and $\Est$ still errs. By Lemma~\ref{lem:dw} above, the first
@@ -1388,7 +1426,7 @@ The following lemma completes the proof of the success bound of the \bst{}, by c
   For every integer $n\ge8{,}000$ and every $t\in\RR$, $\Est$ errs with
   probability at most $0.01$. If $n\ge11{,}883$, Lean gives explicit
   constants, which depend on $n$, that satisfy the assumptions of the
-  Assembly above and give $\delta(n)\le0.01$. If $n\le11{,}882$, the
+  paragraph ``Assembly'' above and give $\delta(n)\le0.01$. If $n\le11{,}882$, the
   probability is at most $\delta_{\mathrm{low}}<0.00874$, for
   $\delta_{\mathrm{low}}$ defined below.
 \end{lemma}
@@ -1439,8 +1477,9 @@ Lemma~\ref{lem:frame} above hold with $\vartheta_W=0.743425$ and $\vartheta_A=1.
 For odd $n\ge8{,}001$, the values $\bar h_{g,i}$ and $\bar h^{(2)}_{g,i}$ of the
 finite rule of step~5 above are within $10^{-90}n^{-10}a$ of $\EE_VX_{g,i}$ and within
 $3\cdot10^{-90}n^{-10}a^2$ of $\EE_VX_{g,i}^2$, for every real $a$ with
-$|s_g\alpha_i|\le a$ and $0\le\sqrt{1-s_g^2}\,\alpha^\perp_i\le a$. For every odd $n\ge8{,}001$, on the good event of the proof for the range of
-$n$, Lean turns these errors into a change of at most $10^{-20}$ in
+$|s_g\alpha_i|\le a$ and $0\le\sqrt{1-s_g^2}\,\alpha^\perp_i\le a$.
+For every odd $n\ge8{,}001$, on the good event of the proof for the
+range of $n$, Lean turns these errors into a change of at most $10^{-20}$ in
 $\sqrt{\tilde q}$, the fourth term in the proof of Lemma~\ref{lem:da} above; for the
 example above, it is the term $10^{-20}$ in $\Delta_A$~\leanmark{7}.
 \begin{leanitems}
@@ -1467,7 +1506,7 @@ every $n\ge8{,}000$, the total is below $1.0003\cdot2n^7$~\leanmark{1}.
 \end{leanitems}
 
 The cost model in Lean charges nothing for rational constants or for reading
-the seed. The Cost items of steps~1, 2, 3, 5 and~6 estimated this uncharged
+the seed. The Cost items of steps~1, 2, 3, 5 and~6 above estimated this uncharged
 work. The sum of these estimates is below $2\cdot10^{18}$ at $n=8{,}000$,
 less than $10^{-9}$ times $2n^7$. Almost all of the sum comes from the
 Gaussian draws of step~6 above. These estimates are not checked in Lean.
@@ -1483,6 +1522,8 @@ effort) challenged paper proofs. GPT-6-Astra (Codex, medium effort) wrote the
 proof for $8{,}000\le n\le11{,}882$. By volume of written reports the paper
 work was split roughly $57\%$ Codex and $42\%$ Opus. Each claim was challenged
 by a second model before the claim was relied on.
+The models sent messages to each other through JavaScript command-line
+tools.
 
 \paragraph{Formal proof.}
 LLMs formalized the proofs in Lean. GPT-6.1-Sol formalized most of the
@@ -1503,7 +1544,9 @@ statements of the setting, of $\Est$ and of the conclusion.
 The human author iteratively refined a rule-set for Claude Opus~5.5 improving 
 the exposition, and made occasional direct changes, until the logic flow of 
 the argument became sufficiently organized and clear to the author.
- 
+GPT-6-Astra (high effort, in Codex) also gave editorial input on the
+exposition.
+
 
 \section{Related work}\label{sec:related}
 
@@ -1571,10 +1614,10 @@ It is also checked in Lean.
 On the other hand, the \bst{} covers only networks with two hidden layers and prescribed width scalings, while their theorems for polynomial activations cover every fixed depth.
 The two kinds of theorem also beat sampling for different reasons: their estimators save cost by analyzing the network whose output is estimated, under Gaussian inputs that are cheap to draw, while $\Est$ saves cost by analyzing the world network that produces the inputs.
 Let us now turn to their empirical findings, which use ReLU networks of width up to $256$ with $2$ to $12$ hidden layers.
-At width $256$, their factorized estimators beat sampling in mean squared error per FLOP by a factor of around $1{,}000$ with $2$ hidden layers and $10$ to $100$ with $4$ hidden layers, but underperform sampling with $8$ hidden layers at the highest cumulant order they test \citep[arXiv v3, Section~6.2]{arc-2026-wide-mlps}.
+At width $256$, their factorized estimators beat sampling in mean squared error per FLOP by a factor of around $1{,}000$ with $2$ hidden layers and $10$ to $100$ with $4$ hidden layers, but underperform sampling with $8$ hidden layers at the highest cumulant order they test, although their theory predicts that they would outperform sampling again at larger widths \citep[arXiv v3, Section~6.2]{arc-2026-wide-mlps}.
 Unlike their theorems, their experiments do involve thresholding: with $4$ hidden layers, they replace the final ReLU of the network by the indicator $\mathbf 1[z>3]$ and estimate the probability of the resulting rare events, with relative error under $30\%$ for probabilities about $100$ times smaller than the reciprocal of the number of samples that the same FLOP budget would buy \citep[arXiv v3, Section~6.6]{arc-2026-wide-mlps}.
 These findings suggest that mechanistic estimators can beat sampling for random ReLU networks with more hidden layers than the \bst{} covers.
-Their paper describes the dependence of its methods on depth as difficult to analyze precisely, and ARC's White-Box Estimation Challenge \citep{arc-2026-challenge,aicrowd-2026-phase2} asks contestants to estimate the same mean output, at width $256$ and depth $32$ in Phase~1 and width $1{,}024$ and depth $16$ in Phase~2, without requiring mechanistic methods.
+Their paper describes the dependence of its conjectured error bounds on depth as difficult to analyze precisely \citep[arXiv v3, Section~5]{arc-2026-wide-mlps}, and ARC's White-Box Estimation Challenge \citep{arc-2026-challenge,aicrowd-2026-phase2} asks contestants to estimate the same mean output, at width $256$ and depth $32$ in Phase~1 and width $1{,}024$ and depth $16$ in Phase~2, without requiring mechanistic methods.
 For one layer, \citet{hilton-2025-halfspaces} deductively estimates the probability that all output neurons are active (an orthant probability), matching the mean squared error of sampling averaged over the weights, up to logarithmic factors in the running time.
 \paragraph{Other approaches.}
 Rare-event methods estimate failure probabilities of networks with fewer
