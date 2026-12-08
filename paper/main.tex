@@ -101,13 +101,22 @@ For $8{,}000\le n\le16{,}384$ (comparable to the embedding width of current fron
 The Beating Sampling Theorem and its proof are checked in Lean, and the translation of the Beating Sampling Theorem's assumptions and conclusions into Lean has been checked by GPT-6-Astra (high effort) and Claude Opus~5.5 (medium effort).
 \end{abstract}
 
-\section{Introduction}\label{sec:motivation}
+\section{Introduction}\label{sec:introduction}
 
-This paper is the result of an experiment in human--LLM collaboration on mathematical interpretability research and exposition.  While I, Andrew Critch, wrote the title and this introduction, the remainder of the content was written primarily by Claude-Opus-5.5 (medium effort, in Claude Code), with heavy editorial input from myself and GPT-6-Astra (high effort, in Codex). The paper describes technical work produced and formalized primarily by the same two models, in a collaboration enabled by javascript tools for them to send messages to each other. If you are primarily interested in how LLM agents were used to produce, formalize, and explain the result, please see Section \ref{sec:llm-usage}. 
+This paper is the result of an experiment in human--LLM collaboration on mathematical interpretability research and exposition.  While I, Andrew Critch, wrote the title and this introduction, the remainder of the content was written primarily by Claude-Opus-5.5 (medium effort, in Claude Code), with heavy editorial input from myself and GPT-6-Astra (high effort, in Codex). The paper describes technical work produced primarily by the same two models. This work was translated into a formal Lean proof by GPT-6.1-Sol with help from Claude-Opus-5.5, in a collaboration enabled by javascript tools for the different AI models sending messages to each other. If you are primarily interested in how LLM agents were used to produce, formalize, and explain the result, please see Section \ref{sec:llm-usage}. 
 
-I called our main result the Beating Sampling Theorem, because it shows how ``white-box'' statistical methods --- or arguably, mechanistic interpretability techniques --- are much more efficient than naive statistical sampling methods for estimating the frequency of rare events in neural network behavior.  Notably, mechanistic analysis is applied not only to the ``agent'' networks, but to the world (or world model) from which their inputs are drawn.
+I called our main result the Beating Sampling Theorem, because it shows how ``white-box'' statistical methods --- or arguably, mechanistic interpretability techniques --- 
+are more than 447 times more efficient than naive statistical sampling methods for estimating similar upper bounds on the frequency of rare events in neural network behavior, at least amongst 99\% of the generic (untrained) two-layer networks examined here.  
+Notably, mechanistic analysis is applied not only to the ``agent'' networks, but to the world (or world model) from which their inputs are drawn.
+In our setting, the world (model) is so expensive to sample from that most of the cost savings actually come from analyzing the world rather than the agent.
 
-I was inspired to pursue this question by the Alignment Research Center (ARC), and by my own nagging sense that the mechanistic interpretability of the world should also be represented in mathematical intepretability research, as well as the cost of sampling from or analyzing the world. Previous work by ARC in this area has represented and analyzed primarily the mechanisms and sampling costs of the agent, not the world.  I also wanted to produce concrete, non-aysmptotic estimates of the computational costs and savings enabled by mechanistic analysis, at network scales somewhat comparable to current frontier AI models.
+I was inspired to pursue this question by the Alignment Research Center (ARC), 
+and by my own nagging sense that the mechanistic interpretability of the world should also be represented in mathematical interpretability research,
+along with the cost of sampling from or analyzing the world. 
+Previous work by ARC in this area \citep{arc-2025-competing,arc-2026-wide-mlps} has represented and analyzed primarily the mechanisms and sampling costs of the agent, not the world.
+I also wanted to produce concrete, non-asymptotic estimates of the computational costs and savings enabled by mechanistic analysis, 
+at input widths comparable to current frontier AI models, 
+in settings where the agent network parameter count is within a factor of a few thousand of current frontier models (but the world is still about half a trillion times larger than the agent).
 
 I'm not sure if everyone will consider the methods here ``mechanistic'' enough to be deserving of the term ``mechanistic estimation''.  In case of objections, I would offer the term ``perspicacious estimation'', as the estimation method peers into the innards of the network, and makes use of that insight to drastically reduce estimation costs.
 
@@ -117,12 +126,19 @@ The statistical behavior of a neural network over an input distribution is usual
 \begin{enumerate}
 \item \textbf{(sample count)} low-probability catastrophic events may require large numbers of samples to rule out, yielding high costs for eval-based safety assessments;
 \item \textbf{(cost per sample)} for certain high-risk applications, access to real-world inputs is difficult, yielding a prohibitively high cost per sample; and
-\item \textbf{(evaluation risk)} even in a testing environment, running a network with powerful cyberspace capabilities can compromise its containment, as in the infamous OpenAI–Huggingface intrusion.
+\item \textbf{(evaluation risk)} even in a testing environment, running a network with powerful cyberspace capabilities can compromise its containment, as in the infamous OpenAI / Hugging Face intrusion.
 \end{enumerate}
 
-By contrast, mechanistic interpretability methods aim to understand a network's behavior by analyzing its internal structure after training. Alignment problems may thus be addressed by looking for sources of malignment inside the network and ruling them out, or validating the presence of alignment mechanisms. If successful, mechanistic safety approaches could hence reduce all three of the costs above: large sampling counts, high costs per sample, and evaluation risks.
+By contrast, mechanistic interpretability methods aim to understand a network's behavior by analyzing its internal structure after training.
+Alignment problems may thus be addressed by looking for sources of misalignment inside the network and ruling them out, or by validating the presence of alignment mechanisms.
+If successful, mechanistic safety approaches could hence reduce all three of the costs above: large sampling counts, high costs per sample, and evaluation risks.
 
-This note exhibits a process for estimating the failure rate of a random MLP, under a random failure metric and an arbitrary threshold.  It follows on the work of the Alignment Research Center (ARC) on their ``Matching Sampling Principle'' \citep{arc-2025-competing,arc-2026-wide-mlps} as discussed in the Related Work section at the end.  Unlike ARC's asymptotic width guarantees, our guarantees use explicit network dimensions, and we analyze a non-Gaussian input distribution generated by another, larger neural network rather than the Gaussian inputs of \citet{arc-2026-wide-mlps}.
+As a first step in this direction, this paper studies random untrained networks.
+It exhibits a process for upper-bounding the failure rate of a random ReLU MLP with two hidden layers under a random failure metric and an arbitrary threshold.
+Its savings address a computational form of the cost per sample above: the inputs come from a much larger ``world'' network whose weights the process analyzes instead of sampling from it.
+This paper follows on ARC's work on their ``Matching Sampling Principle'' \citep{arc-2025-competing,arc-2026-wide-mlps}, as discussed in Section~\ref{sec:related} below.
+Unlike ARC's asymptotic width guarantees, our guarantees use explicit network dimensions, and we analyze a non-Gaussian input distribution generated by another, larger neural network rather than the Gaussian inputs of \citet{arc-2026-wide-mlps}.
+On the other hand, their theorems cover every fixed depth for polynomial activations, while ours cover only two hidden layers.
 
 % The size-comparison table, shown in Section 3 and again in Appendix A.
 \newcommand{\sizestable}{%
@@ -167,7 +183,7 @@ parameters of the whole model; see Appendix~\ref{app:sizes} below.}
 We also need some way of representing the complexity of the broader world from which the agent will receive inputs.
 For that, consider a much larger ``world'' network $W\in\mathrm{MLP}(2n,\lceil n^{3.5}\rceil,2,n)$.
 This world and agent will not interact sequentially, so the ``agent'' is not very agent-like; these terms were chosen mainly to represent their relative sizes.
-Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly a trillion) times more parameters in the world network than in the agent network when we later prove the \bst{}.
+Their dimensions were chosen somewhat arbitrarily to achieve about $n^3$ (roughly half a trillion at $n=8{,}000$) times more parameters in the world network than in the agent network when we later prove the \bst{}.
 Because the world network is the most costly part of sampling, the procedure $\Est$ of the \bst{} saves cost by analyzing the world's weights instead of repeatedly sampling from the world.
 At $n=8{,}000$, one multiplication by the world's middle weight matrix costs more than $4\cdot10^{27}$ operations, while the steps of $\Est$ that do not involve $W$ cost about $1.07\cdot10^{24}$ operations, mostly for $10^{12}$ evaluations of $F$, as Section~\ref{sec:program} below will show.
 For a world that is smaller than the agent, $\Est$ would need to be adapted to calculations focused on the agent's weights rather than the world's weights.
@@ -1506,6 +1522,8 @@ effort) challenged paper proofs. GPT-6-Astra (Codex, medium effort) wrote the
 proof for $8{,}000\le n\le11{,}882$. By volume of written reports the paper
 work was split roughly $57\%$ Codex and $42\%$ Opus. Each claim was challenged
 by a second model before the claim was relied on.
+The models sent messages to each other through JavaScript command-line
+tools.
 
 \paragraph{Formal proof.}
 LLMs formalized the proofs in Lean. GPT-6.1-Sol formalized most of the
@@ -1526,7 +1544,9 @@ statements of the setting, of $\Est$ and of the conclusion.
 The human author iteratively refined a rule-set for Claude Opus~5.5 improving 
 the exposition, and made occasional direct changes, until the logic flow of 
 the argument became sufficiently organized and clear to the author.
- 
+GPT-6-Astra (high effort, in Codex) also gave editorial input on the
+exposition.
+
 
 \section{Related work}\label{sec:related}
 
