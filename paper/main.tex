@@ -1010,8 +1010,13 @@ will combine all five links.
   $\Nn(\lambda c_A,SI)$ with nearby $(\lambda,S)$ are close in Hellinger
   distance. Among proxy inputs of equal height, $\lambda$ and $\sqrt S$ deviate
   little from their conditional means; Lean bounds moments of these
-  deviations, averaged over the height, and the mixture comparison also
-  accounts for exceptional directions~\leanmark{2}. A Hellinger bound on
+  deviations, averaged over the height.
+  At each height, Lean compares the mixture of the Gaussians
+  $\Nn(\lambda c_A,SI)$ over the directions of the proxy input with a
+  single Gaussian, through their $\chi^2$ divergence; the directions where
+  the deviations fall outside a fixed window are left out of this
+  comparison, and their probability is charged as a separate error
+  term~\leanmark{2}. A Hellinger bound on
   the distribution of the output bounds the difference of the square roots of
   the failure probabilities. This gives the following lemma, which is the $\Delta_A$ link of the chain~\eqref{eq:chain} above.
   \begin{lemma}\label{lem:da}
